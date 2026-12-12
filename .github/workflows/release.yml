@@ -1,0 +1,77 @@
+# main'e her gönderimde test eder, derler ve `build-N` sürümü yayımlar.
+# Uygulamadaki otomatik güncelleme en son sürümü buradan alır.
+name: release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Yapı numarası: son `build-N` sürümünden bir fazlası. Elle yayımlanan sürümlerle çakışmaz.
+      - name: Yapı numarası
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tags = gh release list --limit 200 --json tagName -q '.[].tagName'
+          $last = ($tags | Where-Object { $_ -match '^build-(\d+)$' } | ForEach-Object { [int]($_ -replace '^build-', '') } | Measure-Object -Maximum).Maximum
+          $next = [int]$last + 1
+          "MEMRUST_BUILD=$next" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "Yapı $next"
+
+      - name: Rust araç zinciri
+        shell: pwsh
+        run: rustup show active-toolchain
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Test
+        run: cargo test --release --locked
+
+      - name: Derle
+        run: cargo build --release --locked
+
+      - name: Paketle
+        shell: pwsh
+        run: |
+          Copy-Item target/release/memrust.exe memrust.exe
+          $hash = (Get-FileHash memrust.exe -Algorithm SHA256).Hash.ToLower()
+          Set-Content -Path memrust.exe.sha256 -Value "$hash  memrust.exe" -NoNewline -Encoding ascii
+
+      - name: Yayımla
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOTES: ${{ github.event.head_commit.message }}
+        run: |
+          $tag = "build-$env:MEMRUST_BUILD"
+          $hash = (Get-FileHash memrust.exe -Algorithm SHA256).Hash.ToLower()
+          $size = [math]::Round((Get-Item memrust.exe).Length / 1MB, 1)
+          $changes = if ($env:NOTES) { $env:NOTES } else { "Manual build" }
+          $notes = @"
+          $changes
+
+          | File | Size | SHA-256 |
+          |---|---|---|
+          | memrust.exe | $size MB | ``$hash`` |
+
+          Check the download in PowerShell: ``(Get-FileHash memrust.exe).Hash``
+          "@
+          gh release create $tag memrust.exe memrust.exe.sha256 `
+            --target "${{ github.sha }}" `
+            --title "memrust build $env:MEMRUST_BUILD" `
+            --notes $notes `
+            --latest
