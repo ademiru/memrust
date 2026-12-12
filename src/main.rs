@@ -35,6 +35,7 @@ enum Mode {
     Window,
     Clean(Mask),
     Help,
+    Update,
 }
 
 const USAGE: &str = "memrust — memory cleaner for Windows
@@ -45,12 +46,13 @@ Usage:
   memrust.exe --clean         Clean the standard regions and exit
   memrust.exe --clean=full    Clean every region (standby list included)
   memrust.exe --clean=0x3F    Clean by hexadecimal region mask
+  memrust.exe --update        Install the latest release now
 
 Exit codes: 0 success, 2 not elevated, 3 another cleanup running, 4 no regions, 64 bad argument";
 
 fn parse(args: impl IntoIterator<Item = String>) -> Result<Mode, String> {
-    let (mut tray, mut replace, mut updated, mut window, mut clean, mut help) =
-        (false, false, false, false, None, false);
+    let (mut tray, mut replace, mut updated, mut window, mut clean, mut help, mut update) =
+        (false, false, false, false, None, false, false);
     for arg in args {
         let lower = arg.to_ascii_lowercase();
         let clean_value = lower
@@ -69,12 +71,14 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Mode, String> {
             ("--replace", _) => replace = true,
             ("--updated", _) => updated = true,
             ("--window", _) => window = true,
+            ("--update", _) => update = true,
             ("--help" | "-h" | "/?" | "-help", _) => help = true,
             _ => return Err(format!("Unknown argument: {arg}")),
         }
     }
     Ok(match (help, clean, window) {
         (true, _, _) => Mode::Help,
+        _ if update => Mode::Update,
         (_, Some(mask), _) => Mode::Clean(mask),
         (_, None, true) => Mode::Window,
         _ => Mode::Daemon { tray, replace, updated },
@@ -93,6 +97,7 @@ fn main() -> ExitCode {
         }
     };
     match mode {
+        Mode::Update => ExitCode::from(update_once()),
         Mode::Help => {
             attach_console();
             println!("\n{USAGE}");
@@ -158,6 +163,36 @@ fn wait_for_daemon() -> bool {
         std::thread::sleep(Duration::from_millis(100));
     }
     false
+}
+
+/// Tepsi sürecini beklemeden en son sürümü kurar (betikler ve elle güncelleme için).
+fn update_once() -> u8 {
+    attach_console();
+    let current = update::current_build();
+    match update::latest() {
+        Ok(Some(release)) if release.build > current => match update::install(&release) {
+            Ok(()) => {
+                println!("\nInstalled build {} (was {current}). Restart memrust to use it.", release.build);
+                0
+            }
+            Err(error) => {
+                eprintln!("\nUpdate failed: {error}");
+                1
+            }
+        },
+        Ok(Some(release)) => {
+            println!("\nUp to date (build {current}, latest {}).", release.build);
+            0
+        }
+        Ok(None) => {
+            println!("\nNo release published yet.");
+            0
+        }
+        Err(error) => {
+            eprintln!("\nCould not check for updates: {error}");
+            1
+        }
+    }
 }
 
 fn clean_once(mask: Mask) -> u8 {

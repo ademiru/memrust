@@ -1,39 +1,89 @@
 # memrust
 
-Windows için hafif bellek temizleyici. [Mem Reduct](https://github.com/henrypp/memreduct)'ın Rust ile baştan yazılmış hâli.
+memrust shows how much memory Windows is using and frees it on request, on a schedule, or when usage gets high. Windows 10 and 11.
 
-- **Tepside canlı yüzde.** Simge görev çubuğu temasına uyar, uyarı eşiğinde kehribar rengine, kritik eşikte mercan zemine geçer.
-- **Sekiz bölge.** Çalışma kümeleri, sistem dosya önbelleği, disk yazma önbelleği, değiştirilmiş sayfalar, bekleme listesi, düşük öncelikli bekleme listesi, kayıt defteri önbelleği ve özdeş sayfa birleştirme. *Standart* temizlik takılma yaratan iki listeye dokunmaz, *Derin* temizlik hepsini boşaltır.
-- **Ölçülen sonuç.** Her temizlikte serbest bırakılan bellek, boşalan bellek ve süre ölçülür, geçmişe yazılır.
-- **Akıllı otomatik temizlik.** Kullanım eşiği ve düzenli aralık kuralları var. İki temizlik arasında en az iki dakika beklenir. Sonuçsuz kalan bir temizlikten sonra on dakika yeniden denenmez.
-- **UAC'siz başlangıç.** Oturum açılışında zamanlanmış görevle yönetici yetkisiyle başlar, her açılışta UAC sorulmaz.
-- **Kısayol ve orta tıklama** ile her yerden temizlik.
-- **Otomatik güncelleme.** `main` dalına yapılan her gönderim yeni bir sürüm yayımlar. Uygulama sürümü arka planda indirir, SHA-256 özetini doğrular, kendini değiştirip yeniden başlar.
+![memrust](docs/screenshot.png)
 
-## Kaynak kullanımı
+## Download
 
-Tepsi süreci tek iş parçacıklı bir Win32 döngüsüdür. Saniyede bir, Windows'un birleştirebildiği bir zamanlayıcıyla iki çekirdek sayacı okur. Pencere ayrı bir süreçtir; kapatıldığında belleğinin tamamı sisteme geri döner.
+[memrust.exe](https://github.com/ademiru/memrust/releases/latest/download/memrust.exe) is a single file with no installer and no dependencies. Run it. Windows asks for administrator rights once, because emptying memory lists needs them.
 
-## Kullanım
+It updates itself from this repository's releases. To update by hand, run `memrust.exe --update`.
+
+## What it does
+
+memrust sits in the tray and shows memory load as a number. Click the number to open the window. Right-click it for the menu.
+
+It cleans eight regions:
+
+- working sets
+- system file cache
+- disk write cache
+- modified page list
+- standby list
+- low-priority standby list
+- registry cache
+- identical pages (combined)
+
+**Standard** cleans everything except the modified and standby lists, which can make apps stutter for a moment. **Deep** cleans all eight.
+
+Each cleanup is logged with the memory it released and how long it took. On a 64 GB machine, a standard cleanup released 3.3 GB in 5.2 s.
+
+Auto clean runs at a usage threshold (90% by default) or on a fixed interval. Two threshold cleanups are always at least two minutes apart. If a cleanup frees under 2% of memory, the threshold rule waits ten minutes before trying again.
+
+Other features:
+
+- hotkey, `Ctrl+Shift+F1` by default
+- middle-click the tray icon to clean
+- starts at sign-in through a scheduled task, so there is no UAC prompt each time
+- English and Turkish
+- portable mode: put an empty `config.toml` next to the exe
+
+## Resource use
+
+The tray process is a single Win32 message loop. Once a second it reads two kernel counters and redraws the icon if the number changed. The window runs as a separate process. When you close it, its memory goes back to the system.
+
+Measured with the release build:
+
+| | |
+|---|---|
+| Tray process, private memory | 2.2 MB |
+| Window, private memory | 4.8 MB |
+| Window open, warm | 22–32 ms |
+
+## Command line
 
 ```
-memrust.exe                 Tepsi simgesini başlatır ve pencereyi açar
-memrust.exe --tray          Yalnız tepsi simgesi
-memrust.exe --clean         Standart bölgeleri temizler
-memrust.exe --clean=full    Tüm bölgeleri temizler
-memrust.exe --clean=0x3F    Onaltılık bölge maskesiyle (Mem Reduct bitleriyle aynı)
+memrust.exe                 tray icon and window
+memrust.exe --tray          tray icon only
+memrust.exe --clean         clean the standard regions, then exit
+memrust.exe --clean=full    clean all regions
+memrust.exe --clean=0x3F    clean by region mask (Mem Reduct's bit values)
+memrust.exe --update        install the latest release
 ```
 
-Taşınabilir kip için exe'nin yanına boş bir `config.toml` koyun. Aksi hâlde ayarlar `%APPDATA%\memrust` klasöründe tutulur.
+Exit codes: 0 done, 2 not elevated, 3 another cleanup running, 4 no regions selected, 64 bad argument.
 
-## Derleme
+## Built with
 
-Rust 1.95+ ve MSVC derleme araçları gerekir.
+- Rust, MSVC target, statically linked C runtime
+- [Slint](https://slint.dev) for the window, with the software renderer so no GPU driver is loaded
+- Win32 through [windows-sys](https://crates.io/crates/windows-sys) for the tray icon, menu, hotkey and scheduled task
+- NT API (`NtSetSystemInformation`) for the cleanup itself
+- WinHTTP and CNG SHA-256 for updates
+- GitHub Actions: every push to `main` is tested, built and published as a release
+
+Code: about 78% Rust and 22% Slint.
+
+## Building
+
+You need Rust 1.95 or newer and the MSVC build tools.
 
 ```
 cargo build --release
+cargo test
 ```
 
-## Lisans
+## License
 
-GPL-3.0. Arayüz [Slint](https://slint.dev) ile yapıldı.
+GPL-3.0. The cleanup regions follow [Mem Reduct](https://github.com/henrypp/memreduct) by Henry++, so a mask from its config works here too.
