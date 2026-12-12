@@ -14,6 +14,8 @@ Each release lists the SHA-256 hash of `memrust.exe`, and the same hash is attac
 (Get-FileHash memrust.exe).Hash
 ```
 
+Releases are also signed (`memrust.exe.sig`, ECDSA P-256). The public key is built into memrust, and it installs an update only if the signature matches. If someone replaced the files on a release page, the update would be refused.
+
 It updates itself from this repository's releases. To update by hand, run `memrust.exe --update`.
 
 ## What it does
