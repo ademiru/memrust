@@ -51,6 +51,25 @@ jobs:
           $hash = (Get-FileHash memrust.exe -Algorithm SHA256).Hash.ToLower()
           Set-Content -Path memrust.exe.sha256 -Value "$hash  memrust.exe" -NoNewline -Encoding ascii
 
+      # ECDSA P-256 imzası; uygulama yalnız gömülü açık anahtarla doğrulanan sürümü kurar.
+      - name: İmzala
+        shell: pwsh
+        env:
+          SIGNING_KEY: ${{ secrets.MEMRUST_SIGNING_KEY }}
+        run: |
+          $k = $env:SIGNING_KEY | ConvertFrom-Json
+          $p = [System.Security.Cryptography.ECParameters]::new()
+          $p.Curve = [System.Security.Cryptography.ECCurve+NamedCurves]::nistP256
+          $p.D = [Convert]::FromBase64String($k.d)
+          $q = [System.Security.Cryptography.ECPoint]::new()
+          $q.X = [Convert]::FromBase64String($k.x)
+          $q.Y = [Convert]::FromBase64String($k.y)
+          $p.Q = $q
+          $ec = [System.Security.Cryptography.ECDsa]::Create($p)
+          $sig = $ec.SignData([IO.File]::ReadAllBytes("memrust.exe"), [System.Security.Cryptography.HashAlgorithmName]::SHA256)
+          [IO.File]::WriteAllBytes("memrust.exe.sig", $sig)
+          if ($sig.Length -ne 64) { throw "unexpected signature length" }
+
       - name: Yayımla
         shell: pwsh
         env:
@@ -69,8 +88,10 @@ jobs:
           | memrust.exe | $size MB | ``$hash`` |
 
           Check the download in PowerShell: ``(Get-FileHash memrust.exe).Hash``
+
+          ``memrust.exe.sig`` is an ECDSA P-256 signature. memrust checks it before installing an update.
           "@
-          gh release create $tag memrust.exe memrust.exe.sha256 `
+          gh release create $tag memrust.exe memrust.exe.sha256 memrust.exe.sig `
             --target "${{ github.sha }}" `
             --title "memrust build $env:MEMRUST_BUILD" `
             --notes $notes `
