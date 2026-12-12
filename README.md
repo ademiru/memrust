@@ -6,7 +6,13 @@ memrust shows how much memory Windows is using and frees it on request, on a sch
 
 ## Download
 
-[memrust.exe](https://github.com/ademiru/memrust/releases/latest/download/memrust.exe) is a single file with no installer and no dependencies. Run it. Windows asks for administrator rights once, because emptying memory lists needs them.
+[memrust.exe](https://github.com/ademiru/memrust/releases/latest/download/memrust.exe) is a single file with no installer and no dependencies. Run it. Windows asks for administrator rights, because emptying memory lists needs them. Turn on **Start at sign-in** in Settings and it starts with those rights at every sign-in, without asking again.
+
+Each release lists the SHA-256 hash of `memrust.exe`, and the same hash is attached as `memrust.exe.sha256`. To check a download in PowerShell:
+
+```
+(Get-FileHash memrust.exe).Hash
+```
 
 It updates itself from this repository's releases. To update by hand, run `memrust.exe --update`.
 
