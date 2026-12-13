@@ -10,7 +10,7 @@ use windows_sys::Win32::Storage::FileSystem::{
     FlushFileBuffers, GetDriveTypeW, OPEN_EXISTING,
 };
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32NextW, TH32CS_SNAPPROCESS,
+    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 use windows_sys::Win32::System::Threading::{
     CreateMutexW, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA, ReleaseMutex, WaitForSingleObject,
@@ -242,56 +242,61 @@ fn list_command(command: u32) -> ntapi::NtStatus {
     ntapi::set(ntapi::SYSTEM_MEMORY_LIST_INFORMATION, &mut command)
 }
 
-/// Hariç tutulan süreçler dışındaki tüm süreçlerin working set'ini boşaltır.
-fn empty_working_sets_excluding(config: &Config) -> ntapi::NtStatus {
-    // Snapshot al
+/// Çalışan süreçlerin (PID, exe adı) listesi; alınamazsa `None`.
+fn running_processes() -> Option<Vec<(u32, String)>> {
+    // SAFETY: Yalnız süreç listesinin anlık görüntüsü alınıyor.
     let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
     if snapshot == INVALID_HANDLE_VALUE {
-        return -1; // STATUS_UNSUCCESSFUL
+        return None;
     }
-
+    // SAFETY: Yapı yalnız sayı ve dizi içeriyor; sıfır geçerli bir değer.
     let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
     entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
 
-    let mut first = true;
-    let mut any_success = false;
+    let mut processes = Vec::new();
+    // SAFETY: Geçerli snapshot, dwSize ayarlı.
+    let mut more = unsafe { Process32FirstW(snapshot, &mut entry) } != 0;
+    while more {
+        let len = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
+        processes.push((entry.th32ProcessID, String::from_utf16_lossy(&entry.szExeFile[..len])));
+        // SAFETY: Aynı snapshot ve yapı.
+        more = unsafe { Process32NextW(snapshot, &mut entry) } != 0;
+    }
+    // SAFETY: Tutamaç bir kez kapatılıyor.
+    unsafe { CloseHandle(snapshot) };
+    Some(processes)
+}
 
-    // SAFETY: entry ve snapshot geçerli.
-    unsafe {
-        while first || Process32NextW(snapshot, &mut entry) != 0 {
-            first = false;
+/// Süreç bazlı yol yalnız hariç tutulan bir süreç çalışıyorsa gerekir.
+fn needs_per_process(config: &Config, processes: &[(u32, String)]) -> bool {
+    processes.iter().any(|(_, name)| config.is_process_excluded(name))
+}
 
-            // Süreç adını al (szExeFile: [u16; 260])
-            let name_end = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
-            let exe_name = String::from_utf16_lossy(&entry.szExeFile[..name_end]);
-
-            // Hariç tutulan listede mi?
-            if config.is_process_excluded(&exe_name) {
-                continue;
-            }
-
-            // Sistem sürecini atla (PID 0 ve 4)
-            if entry.th32ProcessID == 0 || entry.th32ProcessID == 4 {
-                continue;
-            }
-
-            // PROCESS_SET_QUOTA ve PROCESS_QUERY_LIMITED_INFORMATION ile aç
-            let handle = OpenProcess(PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED_INFORMATION, 0, entry.th32ProcessID);
-            if handle.is_null() {
-                continue;
-            }
-
-            // Working set'i boşalt
-            let status = ntapi::empty_single_working_set(handle);
-            CloseHandle(handle);
-
-            if ntapi::nt_success(status) {
-                any_success = true;
-            }
-        }
-        CloseHandle(snapshot);
+/// Hariç tutulan süreçler dışındaki working set'leri boşaltır.
+fn empty_working_sets_excluding(config: &Config) -> ntapi::NtStatus {
+    let Some(processes) = running_processes() else {
+        return -1; // STATUS_UNSUCCESSFUL
+    };
+    if !needs_per_process(config, &processes) {
+        return list_command(ntapi::MEMORY_EMPTY_WORKING_SETS);
     }
 
+    // Başka hesapların süreçlerini açabilmek için; verilmezse o süreçler atlanır.
+    let _ = sys::enable_privileges(&["SeDebugPrivilege"]);
+    let mut any_success = false;
+    for (pid, name) in &processes {
+        if *pid == 0 || *pid == 4 || config.is_process_excluded(name) {
+            continue;
+        }
+        // SAFETY: Açılamayan süreç için null döner.
+        let handle = unsafe { OpenProcess(PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED_INFORMATION, 0, *pid) };
+        if handle.is_null() {
+            continue;
+        }
+        any_success |= ntapi::nt_success(ntapi::empty_single_working_set(handle));
+        // SAFETY: Tutamaç bize ait.
+        unsafe { CloseHandle(handle) };
+    }
     if any_success { 0 } else { -1 }
 }
 
@@ -393,5 +398,16 @@ mod tests {
         if !sys::is_elevated() {
             assert_eq!(clean(Mask::STANDARD, Source::Cli).unwrap_err(), CleanError::NotElevated);
         }
+    }
+
+    #[test]
+    fn per_process_path_only_when_excluded_is_running() {
+        let running = [(10, "Game.exe".to_owned())];
+        let mut config = Config::default();
+        assert!(!needs_per_process(&config, &running));
+        config.excluded_processes.push("other.exe".to_owned());
+        assert!(!needs_per_process(&config, &running));
+        config.excluded_processes.push("game.exe".to_owned());
+        assert!(needs_per_process(&config, &running));
     }
 }
