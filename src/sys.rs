@@ -5,41 +5,13 @@ use std::os::windows::ffi::OsStrExt;
 use std::path::PathBuf;
 use std::sync::LazyLock;
 
+use windows_sys::Win32::Foundation::LocalFree;
 use windows_sys::Win32::Foundation::{CloseHandle, ERROR_NOT_ALL_ASSIGNED, GetLastError, HANDLE, LUID};
+use windows_sys::Win32::Security::Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW;
 use windows_sys::Win32::Security::{
-    AdjustTokenPrivileges, GetTokenInformation, InitializeSecurityDescriptor, LUID_AND_ATTRIBUTES,
-    LookupPrivilegeValueW, SE_PRIVILEGE_ENABLED, SECURITY_ATTRIBUTES, SetSecurityDescriptorDacl,
-    TOKEN_ADJUST_PRIVILEGES, TOKEN_ELEVATION, TOKEN_PRIVILEGES, TOKEN_QUERY, TokenElevation,
+    AdjustTokenPrivileges, GetTokenInformation, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW, SE_PRIVILEGE_ENABLED,
+    SECURITY_ATTRIBUTES, TOKEN_ADJUST_PRIVILEGES, TOKEN_ELEVATION, TOKEN_PRIVILEGES, TOKEN_QUERY, TokenElevation,
 };
-
-pub fn restricted_sa() -> Option<SecurityAttributes> {
-    let mut sd_buf = vec![0u8; 1024];
-    let sd_ptr = sd_buf.as_mut_ptr().cast::<c_void>();
-
-    // SAFETY: Tampon boyutu yeterli.
-    unsafe {
-        if InitializeSecurityDescriptor(sd_ptr, 1) == 0 {
-            return None;
-        }
-        if SetSecurityDescriptorDacl(sd_ptr, 1, std::ptr::null_mut(), 0) == 0 {
-            return None;
-        }
-    }
-
-    Some(SecurityAttributes {
-        _buffer: sd_buf,
-        sa: SECURITY_ATTRIBUTES {
-            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
-            lpSecurityDescriptor: sd_ptr,
-            bInheritHandle: 0,
-        },
-    })
-}
-
-pub struct SecurityAttributes {
-    _buffer: Vec<u8>,
-    pub sa: SECURITY_ATTRIBUTES,
-}
 use windows_sys::Win32::System::SystemInformation::GetTickCount64;
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
@@ -142,6 +114,42 @@ pub fn uptime_secs() -> u64 {
 /// Unix zamanı (saniye).
 pub fn unix_now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// SDDL kullanarak güvenlik özniteliklerini oluşturur.
+/// D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GR;;;IU) - SYSTEM ve yöneticiler tam erişim, interaktif kullanıcı yalnız okuma.
+pub fn samples_sa() -> Option<SecurityAttributes> {
+    let mut sd: *mut c_void = std::ptr::null_mut();
+    // SAFETY: SDDL stringi geçerli formatta, LocalFree sonrası serbest bırakılır.
+    let sddl = wide("D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GR;;;IU)");
+    let ok = unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.as_ptr(), 1, &mut sd, std::ptr::null_mut()) != 0
+    };
+    if !ok {
+        return None;
+    }
+    Some(SecurityAttributes {
+        _buffer: sd,
+        sa: SECURITY_ATTRIBUTES {
+            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: sd,
+            bInheritHandle: 0,
+        },
+    })
+}
+
+pub struct SecurityAttributes {
+    _buffer: *mut c_void,
+    pub sa: SECURITY_ATTRIBUTES,
+}
+
+impl Drop for SecurityAttributes {
+    fn drop(&mut self) {
+        // SAFETY: SecurityDescriptor ConvertStringSecurityDescriptorToSecurityDescriptorW ile oluşturulmuştur.
+        unsafe {
+            LocalFree(self._buffer);
+        }
+    }
 }
 
 #[repr(C)]
