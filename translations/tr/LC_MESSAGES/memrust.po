@@ -171,3 +171,39 @@ msgstr "{} kullanımda"
 
 msgid "{} total"
 msgstr "{} toplam"
+
+msgid "Desktop shortcut"
+msgstr "Masaüstü kısayolu"
+
+msgid "A Start menu shortcut is always added"
+msgstr "Başlat menüsü kısayolu her zaman eklenir"
+
+msgid "Installs to {}"
+msgstr "Kurulacağı yer: {}"
+
+msgid "Cancel"
+msgstr "Vazgeç"
+
+msgid "Close"
+msgstr "Kapat"
+
+msgid "Install"
+msgstr "Kur"
+
+msgid "Installing…"
+msgstr "Kuruluyor…"
+
+msgid "Click to remove"
+msgstr "Kaldırmak için tıklayın"
+
+msgid "Excluded processes"
+msgstr "Hariç tutulan süreçler"
+
+msgid "Process exclusion list"
+msgstr "Süreç hariç tutma listesi"
+
+msgid "Processes here will be skipped during working set cleanup"
+msgstr "Buradaki süreçlerin çalışma kümesine dokunulmaz"
+
+msgid "e.g. chrome.exe"
+msgstr "ör. chrome.exe"

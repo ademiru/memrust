@@ -22,7 +22,12 @@ const TASK_NAME: &str = "memrust";
 /// Kendini UAC onayıyla yeniden başlatır. Kullanıcı reddederse `None`.
 /// `wait` ise süreç bitene kadar bekleyip çıkış kodunu döner.
 pub fn relaunch_elevated(args: &str, wait: bool) -> Option<u32> {
-    let exe = wide(sys::exe_path());
+    run_elevated(&sys::exe_path(), args, wait)
+}
+
+/// Verilen exe'yi UAC onayıyla başlatır (ör. kurulumdan sonra kurulu kopya).
+pub fn run_elevated(exe: &std::path::Path, args: &str, wait: bool) -> Option<u32> {
+    let exe = wide(exe);
     let verb = wide("runas");
     let params = wide(args);
     let mut info = SHELLEXECUTEINFOW {

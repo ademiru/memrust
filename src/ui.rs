@@ -16,6 +16,7 @@ use crate::config::{self, ClickAction, Config, Hotkey, Profile};
 use crate::format;
 use crate::history::{self, Entry};
 use crate::i18n::{self, Language, t};
+use crate::install;
 use crate::ipc::{self, SAMPLES};
 use crate::launch;
 use crate::memory::{self, Mask, Region, Snapshot, Source};
@@ -73,15 +74,15 @@ pub fn run() -> Result<(), slint::PlatformError> {
     }
 
     app.show()?;
-    style_title_bar(&app);
+    style_title_bar(app.window());
     slint::run_event_loop()?;
     app.hide()
 }
 
 /// Başlık çubuğunu OLED zeminle birleştirir (Windows 11; eski sürümlerde sessizce atlanır).
-fn style_title_bar(app: &AppWindow) {
+fn style_title_bar(window: &slint::Window) {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    let handle = app.window().window_handle();
+    let handle = window.window_handle();
     let Ok(handle) = handle.window_handle() else { return };
     let RawWindowHandle::Win32(win32) = handle.as_raw() else { return };
     let hwnd = win32.hwnd.get() as windows_sys::Win32::Foundation::HWND;
@@ -240,6 +241,74 @@ fn source_label(e: &Entry) -> &'static str {
         Source::Manual => t("Standard", "Standart"),
         other => other.label(),
     }
+}
+
+/// Kurulum penceresi (`memrust-setup.exe` ya da `--install`).
+pub fn run_installer() -> Result<(), slint::PlatformError> {
+    let config = Config::load_applying_language();
+    if config.language == Language::Tr {
+        let _ = slint::select_bundled_translation("tr");
+    }
+    let window = InstallerWindow::new()?;
+    window.set_location(install::install_dir().display().to_string().into());
+    let build = update::current_build();
+    window.set_version(
+        if build > 0 {
+            format!("{} · {} {build}", env!("CARGO_PKG_VERSION"), t("build", "yapı"))
+        } else {
+            env!("CARGO_PKG_VERSION").to_owned()
+        }
+        .into(),
+    );
+    window.on_dismiss(|| {
+        let _ = slint::quit_event_loop();
+    });
+    window.on_install({
+        let weak = window.as_weak();
+        move || {
+            let Some(window) = weak.upgrade() else { return };
+            let options = install::Options {
+                start_at_sign_in: window.get_start_at_sign_in(),
+                desktop_shortcut: window.get_desktop_shortcut(),
+            };
+            window.set_busy(true);
+            window.set_failed(false);
+            window.set_status(t("Copying files…", "Dosyalar kopyalanıyor…").into());
+            let weak = weak.clone();
+            std::thread::spawn(move || {
+                let result = install::install(options);
+                // Kurulu kopyayı yönetici yetkisiyle başlat (tek UAC onayı); reddedilirse kurulum yine tamam.
+                let launched = result.is_ok() && install::launch_installed(options);
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(window) = weak.upgrade() else { return };
+                    window.set_busy(false);
+                    match result {
+                        Ok(_) if launched => {
+                            let _ = slint::quit_event_loop();
+                        }
+                        Ok(_) => {
+                            window.set_done(true);
+                            window.set_status(
+                                t(
+                                    "Installed. Open memrust from the Start menu.",
+                                    "Kuruldu. memrust'ı Başlat menüsünden açabilirsiniz.",
+                                )
+                                .into(),
+                            );
+                        }
+                        Err(error) => {
+                            window.set_failed(true);
+                            window.set_status(format!("{} {error}", t("Install failed:", "Kurulum başarısız:")).into());
+                        }
+                    }
+                });
+            });
+        }
+    });
+    window.show()?;
+    style_title_bar(window.window());
+    slint::run_event_loop()?;
+    window.hide()
 }
 
 /// Arayüz dilini ayara göre seçer ve Rust'ın ürettiği tüm metinleri yeniler.

@@ -95,7 +95,7 @@ pub fn install(release: &Release) -> Result<(), String> {
     replace_exe(&sys::exe_path(), &exe)
 }
 
-fn replace_exe(path: &Path, bytes: &[u8]) -> Result<(), String> {
+pub fn replace_exe(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let staged = sibling(path, "new");
     let old = sibling(path, "old");
     std::fs::write(&staged, bytes).map_err(|e| format!("Write failed: {e}"))?;

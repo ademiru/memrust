@@ -1,0 +1,123 @@
+import { Theme } from "theme.slint";
+import { Island, Button, Switch, SettingRow } from "widgets.slint";
+
+// Kurulum penceresi: iki seçenek, konum ve tek bir eylem. Uygulamayla aynı tasarım dili.
+export component InstallerWindow inherits Window {
+    in property <string> location;
+    in property <string> version;
+    in-out property <bool> start-at-sign-in: true;
+    in-out property <bool> desktop-shortcut: true;
+    in property <bool> busy;
+    in property <bool> done;
+    in property <string> status;
+    in property <bool> failed;
+    callback install();
+    callback dismiss();
+
+    title: "memrust setup";
+    icon: @image-url("assets/icon.png");
+    background: Theme.bg;
+    default-font-family: Theme.font;
+    default-font-size: 13px;
+    width: 440px;
+    height: 372px;
+
+    VerticalLayout {
+        padding: 24px;
+        padding-top: 20px;
+        spacing: 16px;
+
+        HorizontalLayout {
+            spacing: 14px;
+            alignment: start;
+
+            Image {
+                source: @image-url("assets/icon.png");
+                width: 48px;
+                height: 48px;
+            }
+
+            VerticalLayout {
+                alignment: center;
+                spacing: 2px;
+
+                Text {
+                    text: "memrust";
+                    color: Theme.text;
+                    font-size: 20px;
+                    font-weight: 600;
+                    font-family: Theme.font-display;
+                }
+
+                Text {
+                    text: root.version;
+                    color: Theme.muted;
+                    font-size: 12px;
+                }
+            }
+        }
+
+        Island {
+            SettingRow {
+                title: @tr("Start at sign-in");
+                hint: @tr("With admin rights, no UAC prompt");
+                enabled: !root.busy && !root.done;
+
+                Switch {
+                    checked: root.start-at-sign-in;
+                    enabled: !root.busy && !root.done;
+                    toggled(on) => { root.start-at-sign-in = on; }
+                }
+            }
+
+            SettingRow {
+                title: @tr("Desktop shortcut");
+                hint: @tr("A Start menu shortcut is always added");
+                enabled: !root.busy && !root.done;
+
+                Switch {
+                    checked: root.desktop-shortcut;
+                    enabled: !root.busy && !root.done;
+                    toggled(on) => { root.desktop-shortcut = on; }
+                }
+            }
+        }
+
+        Text {
+            text: root.status != "" ? root.status : @tr("Installs to {}", root.location);
+            color: root.failed ? Theme.danger : root.done ? Theme.ok : Theme.muted;
+            font-size: 12px;
+            wrap: word-wrap;
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+
+            if !root.done: Button {
+                width: 112px;
+                text: @tr("Cancel");
+                enabled: !root.busy;
+                clicked => { root.dismiss(); }
+            }
+
+            Button {
+                width: 148px;
+                primary: true;
+                enabled: !root.busy;
+                text: root.done ? @tr("Close") : root.busy ? @tr("Installing…") : @tr("Install");
+                clicked => {
+                    if (root.done) {
+                        root.dismiss();
+                    } else {
+                        root.install();
+                    }
+                }
+            }
+        }
+    }
+}

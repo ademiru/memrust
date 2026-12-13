@@ -28,6 +28,7 @@ use crate::config::{ClickAction, Config, Profile};
 use crate::format;
 use crate::history::{self, Entry};
 use crate::i18n::t;
+use crate::install;
 use crate::ipc;
 use crate::launch::{self, Child};
 use crate::memory::{self, CleanError, Mask, Report, Snapshot, Source};
@@ -123,9 +124,21 @@ impl Drop for InstanceLock {
     }
 }
 
+/// Tepsi sürecinin başlangıç seçenekleri (komut satırından).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Start {
+    pub show_window: bool,
+    /// Çalışan örneğe çıkmasını söyle ve yerini al.
+    pub replace: bool,
+    /// Otomatik güncellemeden sonra açıldı: bildirim göster.
+    pub updated: bool,
+    /// Kurulumda "oturum açılınca başlat" seçildi: görevi kaydet.
+    pub enable_startup: bool,
+}
+
 /// Tepsi sürecini çalıştırır. Başka bir örnek zaten çalışıyorsa `false` döner.
-pub fn run(show_window: bool, replace: bool, updated: bool) -> bool {
-    let Some(_lock) = InstanceLock::acquire(replace) else { return false };
+pub fn run(start: Start) -> bool {
+    let Some(_lock) = InstanceLock::acquire(start.replace) else { return false };
     memory::prepare();
     allow_dark_menus();
 
@@ -136,10 +149,12 @@ pub fn run(show_window: bool, replace: bool, updated: bool) -> bool {
     // SAFETY: Kayıtlı mesaj adı NUL ile bitiyor.
     let taskbar_created = unsafe { RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()) };
     TASKBAR_CREATED.store(taskbar_created, Ordering::Relaxed);
-    // Yükseltilmiş süreç, düşük bütünlüklü Gezgin ve başlatıcıdan gelen bu iki mesajı da almalı.
-    // SAFETY: Geçerli pencere; filtre yalnız bu iki mesaj için açılıyor.
+    // Yükseltilmiş süreç, düşük bütünlüklü Gezgin, başlatıcı ve kurulumdan gelen mesajları da almalı.
+    // SAFETY: Geçerli pencere; filtre yalnız bu mesajlar için açılıyor.
     unsafe {
         ChangeWindowMessageFilterEx(hwnd, ipc::MSG_SHOW, MSGFLT_ALLOW, std::ptr::null_mut());
+        // Kurulum/kaldırma ve yükseltilmiş yeniden başlatma eski örneği kapatabilsin.
+        ChangeWindowMessageFilterEx(hwnd, ipc::MSG_QUIT, MSGFLT_ALLOW, std::ptr::null_mut());
         ChangeWindowMessageFilterEx(hwnd, taskbar_created, MSGFLT_ALLOW, std::ptr::null_mut());
     }
 
@@ -158,21 +173,24 @@ pub fn run(show_window: bool, replace: bool, updated: bool) -> bool {
     };
     daemon.register_hotkey();
     daemon.tray.add();
-    if updated {
+    if start.updated {
         let body = format!("{} {}", t("Now running build", "Çalışan yapı:"), update::current_build());
         daemon.tray.notify(t("memrust updated", "memrust güncellendi"), &body);
     }
     daemon.tick();
-    if show_window {
+    if start.show_window {
         daemon.show_window();
     }
     DAEMON.with(|cell| *cell.borrow_mut() = Some(daemon));
 
     update::cleanup();
+    install::refresh_registration();
     if elevated {
-        // exe taşınmış olabilir: görev varsa yolunu tazele. Açılışı geciktirmesin diye arka planda.
-        std::thread::spawn(|| {
-            if launch::task_exists() {
+        let enable_startup = start.enable_startup;
+        // Görevi kurulumda seçildiyse kaydet; varsa exe taşınmış olabilir diye yolunu tazele.
+        // Açılışı geciktirmesin diye arka planda.
+        std::thread::spawn(move || {
+            if enable_startup || launch::task_exists() {
                 let _ = launch::install_task();
             }
         });
