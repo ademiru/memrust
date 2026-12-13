@@ -70,13 +70,28 @@ pub fn run() -> Result<(), slint::PlatformError> {
             let mut s = state.borrow_mut();
             refresh_live(&app, &mut s);
             refresh_history(&app, &mut s);
+            // If save timer not running, refresh from file (external changes)
+            if !s.save_timer.running()
+                && let Some(loaded) = Config::load_if_valid(Config::path())
+            {
+                s.config = loaded;
+                push_settings(&app, &s.config);
+            }
         });
     }
 
     app.show()?;
     style_title_bar(app.window());
     slint::run_event_loop()?;
-    app.hide()
+    let _ = app.hide();
+    // Save timer running → save settings on exit to prevent loss
+    if state.borrow().save_timer.running() {
+        state.borrow_mut().save_timer.stop();
+        if state.borrow().config.save().is_ok() {
+            let _ = ipc::post(ipc::MSG_RELOAD);
+        }
+    }
+    Ok(())
 }
 
 /// Başlık çubuğunu OLED zeminle birleştirir (Windows 11; eski sürümlerde sessizce atlanır).
@@ -412,6 +427,12 @@ fn capitalize(text: &str) -> String {
 /// her adımda dosya yazılmasın), sonra tepsi sürecine yeniden okumasını söyle.
 fn update(app: &AppWindow, state: &Shared, change: impl FnOnce(&mut Config)) {
     let mut s = state.borrow_mut();
+    // Save timer not running → refresh from file first (external changes)
+    if !s.save_timer.running()
+        && let Some(loaded) = Config::load_if_valid(Config::path())
+    {
+        s.config = loaded;
+    }
     change(&mut s.config);
     s.config = s.config.clone().normalized();
     push_settings(app, &s.config);
