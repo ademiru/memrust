@@ -3,12 +3,21 @@
 //! Yapı düzenleri Process Hacker / System Informer `phnt` başlıklarıyla birebirdir.
 //! Hepsi yalnız x64 için doğrulanmıştır.
 
-use std::ffi::c_void;
-
 pub type NtStatus = i32;
 
 pub const fn nt_success(status: NtStatus) -> bool {
     status >= 0
+}
+
+#[link(name = "ntdll", kind = "raw-dylib")]
+unsafe extern "system" {
+    pub fn NtSetSystemInformation(class: u32, info: *mut core::ffi::c_void, length: u32) -> NtStatus;
+    pub fn NtQuerySystemInformation(
+        class: u32,
+        info: *mut core::ffi::c_void,
+        length: u32,
+        return_length: *mut u32,
+    ) -> NtStatus;
 }
 
 // SYSTEM_INFORMATION_CLASS
@@ -52,15 +61,9 @@ pub struct SystemFileCacheInformation {
 
 #[repr(C)]
 pub struct MemoryCombineInformationEx {
-    pub handle: *mut c_void,
+    pub handle: *mut core::ffi::c_void,
     pub pages_combined: usize,
     pub flags: u32,
-}
-
-#[link(name = "ntdll", kind = "raw-dylib")]
-unsafe extern "system" {
-    pub fn NtSetSystemInformation(class: u32, info: *mut c_void, length: u32) -> NtStatus;
-    pub fn NtQuerySystemInformation(class: u32, info: *mut c_void, length: u32, return_length: *mut u32) -> NtStatus;
 }
 
 /// `NtSetSystemInformation`'ı tipli bir değerle çağırır.

@@ -301,9 +301,9 @@ fn empty_working_sets_excluding(config: &Config) -> ntapi::NtStatus {
     if any_success { 0 } else { -1 }
 }
 
-/// Sürecin working set'ini boşaltır.
-// SAFETY: Geçersiz tutamaçta çağrı yalnız 0 döndürür.
+/// Sürecin working set'ini boşaltır. Tutamaç sorgu ve PROCESS_SET_QUOTA erişimi ister.
 fn empty_working_set(process: HANDLE) -> bool {
+    // SAFETY: Geçersiz tutamaçta çağrı yalnız 0 döndürür.
     unsafe { K32EmptyWorkingSet(process) != 0 }
 }
 
