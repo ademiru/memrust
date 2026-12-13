@@ -2,10 +2,11 @@
 
 //! memrust — Windows için ölçülü bellek temizleyici.
 //!
-//! Tek exe, üç kip:
+//! Tek exe, birkaç kip:
 //! - varsayılan / `--tray`: tepsi süreci (simge, otomatik temizlik, kısayol)
 //! - `--window`: arayüz süreci; kapatılınca tüm belleğini iade eder
 //! - `--clean[=standard|full|0xMASK]`: tek seferlik temizlik (memreduct'ın `-clean[:full]` biçimi de geçerli)
+//! - `memrust-setup.exe` adıyla ya da `--install`: kurulum; `--uninstall`: kaldırma
 
 mod autoclean;
 mod config;
@@ -13,6 +14,7 @@ mod daemon;
 mod format;
 mod history;
 mod i18n;
+mod install;
 mod ipc;
 mod launch;
 mod memory;
@@ -31,11 +33,13 @@ use crate::memory::{CleanError, Mask, Source};
 
 #[derive(Debug, PartialEq, Eq)]
 enum Mode {
-    Daemon { tray: bool, replace: bool, updated: bool },
+    Daemon(daemon::Start),
     Window,
     Clean(Mask),
     Help,
     Update,
+    Install,
+    Uninstall { confirmed: bool },
 }
 
 const USAGE: &str = "memrust — memory cleaner for Windows
@@ -47,13 +51,17 @@ Usage:
   memrust.exe --clean=full    Clean every region (standby list included)
   memrust.exe --clean=0x3F    Clean by hexadecimal region mask
   memrust.exe --update        Install the latest release now
+  memrust.exe --install       Install for this user (same as running memrust-setup.exe)
+  memrust.exe --uninstall     Remove memrust, its settings and history
 
 Exit codes: 0 success, 2 not elevated, 3 another cleanup running, 4 no regions, 64 bad argument";
 
-fn parse(args: impl IntoIterator<Item = String>) -> Result<Mode, String> {
-    let (mut tray, mut replace, mut updated, mut window, mut clean, mut help, mut update) =
-        (false, false, false, false, None, false, false);
+fn parse(args: impl IntoIterator<Item = String>, launched_as_setup: bool) -> Result<Mode, String> {
+    let mut start = daemon::Start { show_window: true, ..Default::default() };
+    let (mut window, mut clean, mut help, mut update) = (false, None, false, false);
+    let (mut install, mut uninstall, mut confirmed, mut any) = (false, false, false, false);
     for arg in args {
+        any = true;
         let lower = arg.to_ascii_lowercase();
         let clean_value = lower
             .strip_prefix("--clean")
@@ -67,28 +75,34 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Mode, String> {
                 }
                 clean = Some(Mask::parse(value).ok_or_else(|| format!("Invalid region mask: {value}"))?);
             }
-            ("--tray" | "-minimized" | "/minimized", _) => tray = true,
-            ("--replace", _) => replace = true,
-            ("--updated", _) => updated = true,
+            ("--tray" | "-minimized" | "/minimized", _) => start.show_window = false,
+            ("--replace", _) => start.replace = true,
+            ("--updated", _) => start.updated = true,
+            ("--enable-startup", _) => start.enable_startup = true,
             ("--window", _) => window = true,
             ("--update", _) => update = true,
+            ("--install", _) => install = true,
+            ("--uninstall", _) => uninstall = true,
+            ("--confirmed", _) => confirmed = true,
             ("--help" | "-h" | "/?" | "-help", _) => help = true,
             _ => return Err(format!("Unknown argument: {arg}")),
         }
     }
     Ok(match (help, clean, window) {
         (true, _, _) => Mode::Help,
+        _ if uninstall => Mode::Uninstall { confirmed },
+        _ if install || (launched_as_setup && !any) => Mode::Install,
         _ if update => Mode::Update,
         (_, Some(mask), _) => Mode::Clean(mask),
         (_, None, true) => Mode::Window,
-        _ => Mode::Daemon { tray, replace, updated },
+        _ => Mode::Daemon(start),
     })
 }
 
 fn main() -> ExitCode {
     // Komut satırı çıktısı ve bildirimler ayarlardaki dili izler.
     config::Config::load_applying_language();
-    let mode = match parse(std::env::args().skip(1)) {
+    let mode = match parse(std::env::args().skip(1), install::launched_as_setup()) {
         Ok(mode) => mode,
         Err(message) => {
             attach_console();
@@ -98,6 +112,11 @@ fn main() -> ExitCode {
     };
     match mode {
         Mode::Update => ExitCode::from(update_once()),
+        Mode::Install => match ui::run_installer() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(_) => ExitCode::FAILURE,
+        },
+        Mode::Uninstall { confirmed } => ExitCode::from(uninstall_once(confirmed)),
         Mode::Help => {
             attach_console();
             println!("\n{USAGE}");
@@ -108,8 +127,8 @@ fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(_) => ExitCode::FAILURE,
         },
-        Mode::Daemon { tray, replace, updated } => {
-            start_daemon(!tray, replace, updated);
+        Mode::Daemon(start) => {
+            start_daemon(start);
             ExitCode::SUCCESS
         }
     }
@@ -121,8 +140,9 @@ fn attach_console() {
     unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
 }
 
-fn start_daemon(show_window: bool, replace: bool, updated: bool) {
-    if !replace {
+fn start_daemon(start: daemon::Start) {
+    let show_window = start.show_window;
+    if !start.replace {
         if ipc::daemon_window().is_some() {
             if show_window {
                 show_existing();
@@ -144,7 +164,7 @@ fn start_daemon(show_window: bool, replace: bool, updated: bool) {
             // UAC reddedildi: izleme kipinde devam (temizlik kapalı, menüde yükseltme seçeneği var).
         }
     }
-    if !daemon::run(show_window, replace, updated) && show_window {
+    if !daemon::run(start) && show_window {
         show_existing();
     }
 }
@@ -153,6 +173,25 @@ fn show_existing() {
     // SAFETY: Ön plana geçme hakkını tepsi sürecine devreder.
     unsafe { AllowSetForegroundWindow(ASFW_ANY) };
     ipc::post(ipc::MSG_SHOW);
+}
+
+/// "Uygulamalar ve özellikler"den çağrılır: onay ister, her şeyi kaldırır.
+fn uninstall_once(confirmed: bool) -> u8 {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{IDYES, MB_ICONQUESTION, MB_YESNO, MessageBoxW};
+    if !confirmed {
+        let text = sys::wide(i18n::t(
+            "Remove memrust, its settings and its cleanup history?",
+            "memrust, ayarları ve temizlik geçmişi kaldırılsın mı?",
+        ));
+        let title = sys::wide("memrust");
+        // SAFETY: Sahipsiz ileti kutusu; dizeler NUL ile bitiyor.
+        let answer =
+            unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_YESNO | MB_ICONQUESTION) };
+        if answer != IDYES {
+            return 1;
+        }
+    }
+    if install::uninstall() { 0 } else { 1 }
 }
 
 fn wait_for_daemon() -> bool {
@@ -248,16 +287,25 @@ mod tests {
     use super::*;
 
     fn p(args: &[&str]) -> Result<Mode, String> {
-        parse(args.iter().map(|s| s.to_string()))
+        parse(args.iter().map(|s| s.to_string()), false)
     }
 
     #[test]
     fn default_is_daemon_with_window() {
-        assert_eq!(p(&[]), Ok(Mode::Daemon { tray: false, replace: false, updated: false }));
+        assert_eq!(p(&[]), Ok(Mode::Daemon(daemon::Start { show_window: true, ..Default::default() })));
         assert_eq!(
-            p(&["--tray", "--replace", "--updated"]),
-            Ok(Mode::Daemon { tray: true, replace: true, updated: true })
+            p(&["--tray", "--replace", "--updated", "--enable-startup"]),
+            Ok(Mode::Daemon(daemon::Start { show_window: false, replace: true, updated: true, enable_startup: true }))
         );
+    }
+
+    #[test]
+    fn setup_name_installs_only_without_arguments() {
+        let setup = |args: &[&str]| parse(args.iter().map(|s| s.to_string()), true);
+        assert_eq!(setup(&[]), Ok(Mode::Install));
+        assert_eq!(setup(&["--clean"]), Ok(Mode::Clean(Mask::STANDARD)));
+        assert_eq!(p(&["--install"]), Ok(Mode::Install));
+        assert_eq!(p(&["--uninstall", "--confirmed"]), Ok(Mode::Uninstall { confirmed: true }));
     }
 
     #[test]

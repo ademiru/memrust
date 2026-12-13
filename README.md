@@ -6,7 +6,9 @@ memrust shows how much memory Windows is using and frees it on request, on a sch
 
 ## Downloads
 
-[memrust.exe](https://github.com/ademiru/memrust/releases/latest/download/memrust.exe) is a single file with no installer and no dependencies. Run it. Windows asks for administrator rights, because emptying memory lists needs them. Turn on **Start at sign-in** in Settings and it starts with those rights at every sign-in, without asking again.
+[memrust-setup.exe](https://github.com/ademiru/memrust/releases/latest/download/memrust-setup.exe) installs memrust for your user in `%LOCALAPPDATA%\Programs\memrust`, adds a Start menu shortcut and registers an uninstaller under **Settings → Apps**. Uninstalling removes the program, the sign-in task, the shortcuts, the settings and the cleanup history. The installer does not need administrator rights. memrust asks for them once when it starts, because emptying memory lists needs them. If you choose **Start at sign-in**, it starts with those rights at every sign-in without asking again.
+
+For a portable copy, use [memrust.exe](https://github.com/ademiru/memrust/releases/latest/download/memrust.exe) instead. It is the same program without the install step.
 
 Each release lists the SHA-256 hash of `memrust.exe`, and the same hash is attached as `memrust.exe.sha256`. To check a download in PowerShell:
 
@@ -68,6 +70,8 @@ memrust.exe --clean         clean the standard regions, then exit
 memrust.exe --clean=full    clean all regions
 memrust.exe --clean=0x3F    clean by region mask (Mem Reduct's bit values)
 memrust.exe --update        install the latest release
+memrust.exe --install       install for this user (what memrust-setup.exe does)
+memrust.exe --uninstall     remove memrust, its settings and history
 ```
 
 Exit codes: 0 done, 2 not elevated, 3 another cleanup running, 4 no regions selected, 64 bad argument.
