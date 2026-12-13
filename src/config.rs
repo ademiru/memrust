@@ -156,14 +156,14 @@ impl Config {
         }
     }
 
-    /// Verilen yoldaki dosyayı okur; başarısız olursa `None` dönir, dosyayı yeniden adlandırmaz.
+    /// Verilen yoldaki dosyayı okur; başarısız olursa `None` döner, dosyayı yeniden adlandırmaz.
     /// Sonuç `normalized()` ile döner.
     pub fn load_if_valid(path: &Path) -> Option<Config> {
         let Ok(text) = std::fs::read_to_string(path) else { return None };
         toml::from_str::<Config>(&text).ok().map(|c| c.normalized())
     }
 
-    /// Geçici dosyaya yazıp yerine taşır: yarım yazılmış ayat seyahat eder.
+    /// Geçici dosyaya yazıp yerine taşır: yarım yazılmış ayar dosyası oluşmaz.
     pub fn save(&self) -> std::io::Result<()> {
         let path = Config::path();
         let text = toml::to_string_pretty(&self.clone().normalized()).map_err(std::io::Error::other)?;
@@ -296,5 +296,18 @@ mod tests {
         assert_eq!(hk.label(), "Alt + Win + M");
         assert_eq!(hotkey_key_label(0x87).as_deref(), Some("F24"));
         assert_eq!(hotkey_key_label(0x20), None);
+    }
+
+    #[test]
+    fn load_if_valid_never_renames() {
+        let dir = std::env::temp_dir();
+        let path = dir.join(format!("memrust-test-{}.toml", std::process::id()));
+        assert_eq!(Config::load_if_valid(&path), None);
+        std::fs::write(&path, "=bozuk").unwrap();
+        assert_eq!(Config::load_if_valid(&path), None);
+        assert!(path.exists());
+        std::fs::write(&path, "").unwrap();
+        assert!(Config::load_if_valid(&path).is_some());
+        let _ = std::fs::remove_file(path);
     }
 }

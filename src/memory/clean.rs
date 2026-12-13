@@ -12,6 +12,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
+use windows_sys::Win32::System::ProcessStatus::K32EmptyWorkingSet;
 use windows_sys::Win32::System::Threading::{
     CreateMutexW, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA, ReleaseMutex, WaitForSingleObject,
 };
@@ -293,11 +294,17 @@ fn empty_working_sets_excluding(config: &Config) -> ntapi::NtStatus {
         if handle.is_null() {
             continue;
         }
-        any_success |= ntapi::nt_success(ntapi::empty_single_working_set(handle));
+        any_success |= empty_working_set(handle);
         // SAFETY: Tutamaç bize ait.
         unsafe { CloseHandle(handle) };
     }
     if any_success { 0 } else { -1 }
+}
+
+/// Sürecin working set'ini boşaltır.
+// SAFETY: Geçersiz tutamaçta çağrı yalnız 0 döndürür.
+fn empty_working_set(process: HANDLE) -> bool {
+    unsafe { K32EmptyWorkingSet(process) != 0 }
 }
 
 fn describe_status(status: ntapi::NtStatus) -> String {
@@ -409,5 +416,12 @@ mod tests {
         assert!(!needs_per_process(&config, &running));
         config.excluded_processes.push("game.exe".to_owned());
         assert!(needs_per_process(&config, &running));
+    }
+
+    #[test]
+    fn empties_own_working_set() {
+        let own = unsafe { windows_sys::Win32::System::Threading::GetCurrentProcess() };
+        // SAFETY: GetCurrentProcess returns a pseudo-handle for the current process.
+        assert!(empty_working_set(own));
     }
 }

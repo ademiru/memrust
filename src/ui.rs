@@ -33,6 +33,7 @@ struct State {
     samples: VecDeque<f32>,
     entries: Vec<Entry>,
     history_stamp: Option<SystemTime>,
+    config_stamp: Option<SystemTime>,
     rows_built: Option<Instant>,
     save_timer: Timer,
 }
@@ -48,6 +49,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
         samples: ipc::Samples::open().map(|s| s.read().into()).unwrap_or_else(|| VecDeque::with_capacity(SAMPLES)),
         entries: Vec::new(),
         history_stamp: None,
+        config_stamp: None,
         rows_built: None,
         save_timer: Timer::default(),
     }));
@@ -70,12 +72,17 @@ pub fn run() -> Result<(), slint::PlatformError> {
             let mut s = state.borrow_mut();
             refresh_live(&app, &mut s);
             refresh_history(&app, &mut s);
-            // If save timer not running, refresh from file (external changes)
+            // If save timer not running, refresh from file on mtime change
+            let stamp = std::fs::metadata(Config::path()).and_then(|m| m.modified()).ok();
             if !s.save_timer.running()
+                && stamp != s.config_stamp
                 && let Some(loaded) = Config::load_if_valid(Config::path())
             {
-                s.config = loaded;
-                push_settings(&app, &s.config);
+                s.config_stamp = stamp;
+                if loaded != s.config {
+                    s.config = loaded;
+                    push_settings(&app, &s.config);
+                }
             }
         });
     }
