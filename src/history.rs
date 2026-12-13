@@ -147,6 +147,26 @@ fn load_from(path: &Path) -> Vec<Entry> {
     entries
 }
 
+/// Son 15 geçmiş girdisini döndürür (en yenisi baştadır).
+pub fn recent_entries(limit: usize) -> Vec<Entry> {
+    let entries = load();
+    entries.into_iter().take(limit).collect()
+}
+
+/// Toplam kazanılan kümülatif bellek (bayt).
+pub fn total_released() -> u64 {
+    load().iter().map(|e| e.released).sum()
+}
+
+/// Geçmiş dosyasını temizler.
+pub fn clear() -> std::io::Result<()> {
+    let path = path();
+    if path.exists() {
+        std::fs::remove_file(path)?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

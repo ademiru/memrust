@@ -1,7 +1,7 @@
 import { ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Bridge } from "bridge.slint";
-import { Island } from "widgets.slint";
+import { Island, Button } from "widgets.slint";
 
 component HistoryItem inherits Rectangle {
     in property <string> title;
@@ -65,11 +65,27 @@ export component HistoryPage inherits VerticalLayout {
     spacing: 12px;
 
     Island {
-        Text {
-            text: Bridge.history-summary;
-            color: Theme.text;
-            font-size: 13px;
-            wrap: word-wrap;
+        HorizontalLayout {
+            spacing: 12px;
+            Text {
+                text: Bridge.history-summary;
+                color: Theme.text;
+                font-size: 13px;
+                wrap: word-wrap;
+                horizontal-stretch: 1;
+            }
+            Text {
+                text: Bridge.total-released;
+                color: Theme.ok;
+                font-size: 13px;
+                font-weight: 600;
+                horizontal-alignment: right;
+            }
+            Button {
+                text: @tr("Clear History");
+                primary: false;
+                clicked => { Bridge.clear-history(); }
+            }
         }
     }
 

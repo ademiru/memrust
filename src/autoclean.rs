@@ -1,6 +1,7 @@
 //! Otomatik temizlik kararı. Saf mantık: zaman ve yük dışarıdan verilir.
 
 use crate::config::Auto;
+use crate::sys;
 
 /// Eşik temizlikleri arasında en az bu kadar beklenir.
 pub const COOLDOWN_SECS: u64 = 120;
@@ -29,6 +30,10 @@ impl State {
 
     pub fn decide(&self, cfg: &Auto, now: u64, load: f32) -> Option<Trigger> {
         if !cfg.enabled {
+            return None;
+        }
+        // Skip if fullscreen guard is active
+        if cfg.skip_when_fullscreen && sys::is_fullscreen_active() {
             return None;
         }
         let since_clean = now.saturating_sub(self.last_clean.unwrap_or(self.started));

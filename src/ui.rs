@@ -378,9 +378,22 @@ fn push_settings(app: &AppWindow, config: &Config) {
     });
     bridge
         .set_excluded_processes(model(config.excluded_processes.iter().map(|s| s.as_str().into()).collect::<Vec<_>>()));
+    bridge.set_skip_when_fullscreen(config.auto.skip_when_fullscreen);
     let (summary, detail) = auto_summary(config, sys::is_elevated());
     bridge.set_auto_summary(summary.into());
     bridge.set_auto_detail(detail.into());
+
+    // Populate top memory consumers (only if elevated)
+    if sys::is_elevated() {
+        let consumers = sys::top_memory_consumers();
+        let rows: Vec<ConsumerRow> = consumers
+            .into_iter()
+            .map(|(name, mb)| ConsumerRow { name: name.into(), usage: format!("{} MB", mb).into() })
+            .collect();
+        bridge.set_top_consumers(model(rows));
+    } else {
+        bridge.set_top_consumers(model(Vec::<ConsumerRow>::new()));
+    }
 }
 
 fn auto_summary(config: &Config, elevated: bool) -> (String, String) {
@@ -511,6 +524,7 @@ fn wire(app: &AppWindow, state: &Shared) {
                 "threshold" => update(&app, &state, |c| c.auto.threshold_enabled = on),
                 "interval" => update(&app, &state, |c| c.auto.interval_enabled = on),
                 "disruptive" => update(&app, &state, |c| c.auto.include_disruptive = on),
+                "fullscreen-guard" => update(&app, &state, |c| c.auto.skip_when_fullscreen = on),
                 "notify" => update(&app, &state, |c| c.notify = on),
                 "on-top" => update(&app, &state, |c| c.always_on_top = on),
                 "auto-update" => update(&app, &state, |c| c.auto_update = on),
@@ -624,6 +638,20 @@ fn wire(app: &AppWindow, state: &Shared) {
                     c.excluded_processes.remove(index as usize);
                 }
             });
+        }
+    });
+
+    bridge.on_clear_history({
+        let weak = app.as_weak();
+        let state = state.clone();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let _ = history::clear();
+            // Trigger history refresh
+            let mut s = state.borrow_mut();
+            s.history_stamp = None;
+            s.rows_built = None;
+            refresh_history(&app, &mut s);
         }
     });
 }

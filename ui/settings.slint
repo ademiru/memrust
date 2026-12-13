@@ -1,7 +1,7 @@
 import { ScrollView, LineEdit } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Bridge } from "bridge.slint";
-import { Island, SectionTitle, SettingRow, Switch, Slider, Stepper, HotkeyRecorder, LinkButton, Segmented } from "widgets.slint";
+import { Island, SectionTitle, SettingRow, Switch, Slider, Stepper, HotkeyRecorder, LinkButton, Segmented, Button } from "widgets.slint";
 
 component LevelRow inherits SettingRow {
     in property <int> level;
@@ -150,6 +150,18 @@ export component SettingsPage inherits ScrollView {
                     checked: Bridge.include-disruptive;
                     enabled: Bridge.auto-enabled;
                     toggled(on) => { Bridge.set-flag("disruptive", on); }
+                }
+            }
+
+            SettingRow {
+                title: @tr("Skip when fullscreen");
+                hint: @tr("Do not run auto clean while a game or fullscreen app is active");
+                enabled: Bridge.auto-enabled;
+
+                Switch {
+                    checked: Bridge.skip-when-fullscreen;
+                    enabled: Bridge.auto-enabled;
+                    toggled(on) => { Bridge.set-flag("fullscreen-guard", on); }
                 }
             }
         }
@@ -352,6 +364,29 @@ export component SettingsPage inherits ScrollView {
                 text: @tr("Data folder");
                 tone: Theme.muted;
                 clicked => { Bridge.open-data-folder(); }
+            }
+        }
+    }
+
+    Island {
+        SectionTitle { text: @tr("Top memory consumers"); }
+
+        if Bridge.top-consumers.length == 0: Text {
+            text: @tr("No data available (needs admin)");
+            color: Theme.faint;
+            font-size: 11.5px;
+        }
+
+        for row in Bridge.top-consumers: SettingRow {
+            title: row.name;
+            hint: row.usage;
+            enabled: true;
+            marker: transparent;
+
+            Button {
+                text: @tr("Exclude");
+                primary: false;
+                clicked => { Bridge.add-excluded-process(row.name); }
             }
         }
     }

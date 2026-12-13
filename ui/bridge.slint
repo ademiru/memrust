@@ -23,6 +23,11 @@ export struct RegionRow {
     supported: bool,
 }
 
+export struct ConsumerRow {
+    name: string,
+    usage: string,
+}
+
 export global Bridge {
     // Canlı bellek
     in property <float> load;
@@ -55,6 +60,7 @@ export global Bridge {
     // Geçmiş
     in property <[HistoryRow]> history;
     in property <string> history-summary;
+    in property <string> total-released;
 
     // Ayarlar
     in property <[RegionRow]> regions;
@@ -64,6 +70,7 @@ export global Bridge {
     in property <bool> interval-enabled;
     in property <int> interval: 30;
     in property <bool> include-disruptive;
+    in property <bool> skip-when-fullscreen;
     in property <bool> notify;
     in property <bool> always-on-top;
     in property <bool> auto-update;
@@ -81,6 +88,7 @@ export global Bridge {
     in property <string> hotkey-error;
     in property <string> version;
     in property <[string]> excluded-processes;
+    in property <[ConsumerRow]> top-consumers;
 
     callback clean();
     callback request-elevation();
@@ -93,6 +101,7 @@ export global Bridge {
     callback open-data-folder();
     callback add-excluded-process(string);
     callback remove-excluded-process(int);
+    callback clear-history();
 
     // Yüzde yazımı dile göre: "62%" / "%62".
     public pure function pct(value: int) -> string {

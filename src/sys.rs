@@ -40,8 +40,14 @@ pub struct SecurityAttributes {
     _buffer: Vec<u8>,
     pub sa: SECURITY_ATTRIBUTES,
 }
+use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+};
+use windows_sys::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
 use windows_sys::Win32::System::SystemInformation::GetTickCount64;
-use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+use windows_sys::Win32::System::Threading::{
+    GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+};
 
 /// NUL ile biten UTF-16 dize.
 pub fn wide(s: impl AsRef<OsStr>) -> Vec<u16> {
@@ -142,6 +148,70 @@ pub fn uptime_secs() -> u64 {
 /// Unix zamanı (saniye).
 pub fn unix_now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// Çalışan süreçlerden en çok bellek (Working Set) tüketen 8 süreci döndürür.
+/// Aynı isimli süreçler (büyük/küçük harf duyarsız) gruplanır, toplam Working Set MB cinsinden verilir.
+pub fn top_memory_consumers() -> Vec<(String, u64)> {
+    use std::collections::HashMap;
+
+    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+    if snapshot.is_null() {
+        return Vec::new();
+    }
+
+    let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
+    entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+
+    let mut map: HashMap<String, u64> = HashMap::new();
+
+    unsafe {
+        let mut ok = Process32FirstW(snapshot, &mut entry);
+
+        while ok != 0 {
+            // Get process name
+            let name = String::from_utf16_lossy(&entry.szExeFile).trim_end_matches('\0').to_lowercase();
+
+            // Open process to get memory info
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, entry.th32ProcessID);
+            if !handle.is_null() {
+                let mut pmc = PROCESS_MEMORY_COUNTERS::default();
+                let ok = GetProcessMemoryInfo(handle, &mut pmc, size_of::<PROCESS_MEMORY_COUNTERS>() as u32);
+                if ok != 0 {
+                    let ws = pmc.WorkingSetSize as u64;
+                    *map.entry(name).or_insert(0) += ws;
+                }
+                CloseHandle(handle);
+            }
+
+            ok = Process32NextW(snapshot, &mut entry);
+        }
+        CloseHandle(snapshot);
+    }
+
+    let mut vec: Vec<(String, u64)> = map.into_iter().collect();
+    vec.sort_by(|a, b| b.1.cmp(&a.1));
+    vec.truncate(8);
+    // Convert to MB
+    vec.iter_mut().for_each(|(_, v)| *v /= 1024 * 1024);
+    vec
+}
+
+/// Tam ekran / D3D tam ekran durumu kontrolü.
+/// QUNS_RUNNING_D3D_FULL_SCREEN (0x00000002) veya QUNS_BUSY (0x00000001) durumunda true döndürür.
+pub fn is_fullscreen_active() -> bool {
+    use windows_sys::Win32::UI::Shell::{
+        QUERY_USER_NOTIFICATION_STATE, QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState,
+    };
+
+    let mut state: QUERY_USER_NOTIFICATION_STATE = 0;
+    unsafe {
+        let hr = SHQueryUserNotificationState(&mut state);
+        if hr >= 0 {
+            return (state & (QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_BUSY)) != 0;
+        }
+    }
+    false
 }
 
 #[repr(C)]
