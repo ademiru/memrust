@@ -17,9 +17,6 @@ pub const SYSTEM_MEMORY_LIST_INFORMATION: u32 = 80;
 pub const SYSTEM_COMBINE_PHYSICAL_MEMORY_INFORMATION: u32 = 130;
 pub const SYSTEM_REGISTRY_RECONCILIATION_INFORMATION: u32 = 155;
 
-// PROCESS_INFORMATION_CLASS
-pub const PROCESS_WORKING_SET_INFORMATION: u32 = 1;
-
 // SYSTEM_MEMORY_LIST_COMMAND
 pub const MEMORY_EMPTY_WORKING_SETS: u32 = 2;
 pub const MEMORY_FLUSH_MODIFIED_LIST: u32 = 3;
@@ -79,23 +76,6 @@ pub fn set<T>(class: u32, value: &mut T) -> NtStatus {
 pub fn set_empty(class: u32) -> NtStatus {
     // SAFETY: Bu sınıflar tampon beklemez.
     unsafe { NtSetSystemInformation(class, std::ptr::null_mut(), 0) }
-}
-
-#[link(name = "ntdll", kind = "raw-dylib")]
-unsafe extern "system" {
-    pub fn NtSetInformationProcess(
-        process_handle: *mut c_void,
-        process_information_class: u32,
-        process_information: *mut c_void,
-        process_information_length: u32,
-    ) -> NtStatus;
-}
-
-/// Tek bir sürecin working set'ini boşaltır.
-/// `PROCESS_SET_QUOTA` erişimi gerektirir.
-pub fn empty_single_working_set(process_handle: *mut c_void) -> NtStatus {
-    // SAFETY: Process handle geçerli ve erişim yetkisi verilmiş varsayılıyor.
-    unsafe { NtSetInformationProcess(process_handle, PROCESS_WORKING_SET_INFORMATION, std::ptr::null_mut(), 0) }
 }
 
 pub fn query<T: Default>(class: u32) -> Result<T, NtStatus> {
