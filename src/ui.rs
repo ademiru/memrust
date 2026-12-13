@@ -194,6 +194,7 @@ fn refresh_history(app: &AppWindow, state: &mut State) {
         })
         .collect();
     bridge.set_history(model(rows));
+    bridge.set_total_released(format::bytes(history::total_released()).into());
 
     let week: Vec<&Entry> = state.entries.iter().filter(|e| now.saturating_sub(e.unix_time) < 7 * 86_400).collect();
     let week_total = format::bytes(week.iter().map(|e| e.released).sum());

@@ -148,6 +148,7 @@ fn load_from(path: &Path) -> Vec<Entry> {
 }
 
 /// Son 15 geçmiş girdisini döndürür (en yenisi baştadır).
+#[allow(dead_code)]
 pub fn recent_entries(limit: usize) -> Vec<Entry> {
     let entries = load();
     entries.into_iter().take(limit).collect()

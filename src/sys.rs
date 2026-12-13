@@ -190,7 +190,7 @@ pub fn top_memory_consumers() -> Vec<(String, u64)> {
     }
 
     let mut vec: Vec<(String, u64)> = map.into_iter().collect();
-    vec.sort_by(|a, b| b.1.cmp(&a.1));
+    vec.sort_by_key(|a| std::cmp::Reverse(a.1));
     vec.truncate(8);
     // Convert to MB
     vec.iter_mut().for_each(|(_, v)| *v /= 1024 * 1024);
