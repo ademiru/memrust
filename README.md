@@ -4,7 +4,7 @@ memrust shows how much memory Windows is using and frees it on request, on a sch
 
 ![memrust](docs/screenshot.png)
 
-## Download
+## Downloads
 
 [memrust.exe](https://github.com/ademiru/memrust/releases/latest/download/memrust.exe) is a single file with no installer and no dependencies. Run it. Windows asks for administrator rights, because emptying memory lists needs them. Turn on **Start at sign-in** in Settings and it starts with those rights at every sign-in, without asking again.
 
