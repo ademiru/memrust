@@ -156,7 +156,14 @@ impl Config {
         }
     }
 
-    /// Geçici dosyaya yazıp yerine taşır: yarım yazılmış ayar dosyası oluşmaz.
+    /// Verilen yoldaki dosyayı okur; başarısız olursa `None` dönir, dosyayı yeniden adlandırmaz.
+    /// Sonuç `normalized()` ile döner.
+    pub fn load_if_valid(path: &Path) -> Option<Config> {
+        let Ok(text) = std::fs::read_to_string(path) else { return None };
+        toml::from_str::<Config>(&text).ok().map(|c| c.normalized())
+    }
+
+    /// Geçici dosyaya yazıp yerine taşır: yarım yazılmış ayat seyahat eder.
     pub fn save(&self) -> std::io::Result<()> {
         let path = Config::path();
         let text = toml::to_string_pretty(&self.clone().normalized()).map_err(std::io::Error::other)?;
