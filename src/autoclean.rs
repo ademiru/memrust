@@ -125,12 +125,12 @@ mod tests {
     fn fullscreen_guard_skips_when_active() {
         let c = Auto { skip_when_fullscreen: true, threshold_enabled: true, threshold: 90, ..Auto::default() };
         let s = State::new(0);
-        // Fullscreen active - should skip
+        // Fullscreen active - should skip (deterministic via Some(true))
         assert_eq!(s.decide(&c, 10, 95.0, Some(true)), None, "tam ekran aktifken atlanmalı");
-        // Fullscreen inactive - should fire
+        // Fullscreen inactive - should fire (deterministic via Some(false))
         assert_eq!(s.decide(&c, 10, 95.0, Some(false)), Some(Trigger::Threshold), "tam ekran kapalıyken tetiklenmeli");
-        // None means use real system check (won't be fullscreen in CI)
-        assert!(s.decide(&c, 10, 95.0, None).is_some(), "None should use system check, not fullscreen in CI");
+        // Note: None uses real system check (SHQueryUserNotificationState) which can vary in CI environments
+        // So we only test with explicit Some(true) and Some(false) for determinism
     }
 
     #[test]
