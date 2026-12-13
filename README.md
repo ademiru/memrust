@@ -1,4 +1,4 @@
-# memrust
+# MemRust
 
 memrust shows how much memory Windows is using and frees it on request, on a schedule, or when usage gets high. Windows 10 and 11.
 
