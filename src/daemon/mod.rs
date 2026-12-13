@@ -271,7 +271,7 @@ impl Daemon {
 
         if self.elevated
             && !self.cleaning
-            && let Some(trigger) = self.auto.decide(&self.config.auto, sys::uptime_secs(), load, None)
+            && let Some(trigger) = self.auto.decide(&self.config.auto, sys::uptime_secs(), load)
         {
             let mask = self.config.auto_mask();
             if !mask.is_empty() {

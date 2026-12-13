@@ -57,8 +57,6 @@ pub struct Auto {
     pub interval_minutes: u32,
     /// Otomatik temizlikte bekleme/değiştirilmiş listeleri de boşalt.
     pub include_disruptive: bool,
-    /// Tam ekran / oyun sırasında otomatik temizliği atla.
-    pub skip_when_fullscreen: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,7 +114,6 @@ impl Default for Auto {
             interval_enabled: false,
             interval_minutes: 30,
             include_disruptive: false,
-            skip_when_fullscreen: true,
         }
     }
 }
