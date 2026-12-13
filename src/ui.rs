@@ -74,13 +74,14 @@ pub fn run() -> Result<(), slint::PlatformError> {
             refresh_history(&app, &mut s);
             // If save timer not running, refresh from file on mtime change
             let stamp = std::fs::metadata(Config::path()).and_then(|m| m.modified()).ok();
-            if !s.save_timer.running() && stamp != s.config_stamp {
-                if let Some(loaded) = Config::load_if_valid(Config::path()) {
-                    s.config_stamp = stamp;
-                    if loaded != s.config {
-                        s.config = loaded;
-                        push_settings(&app, &s.config);
-                    }
+            if !s.save_timer.running()
+                && stamp != s.config_stamp
+                && let Some(loaded) = Config::load_if_valid(Config::path())
+            {
+                s.config_stamp = stamp;
+                if loaded != s.config {
+                    s.config = loaded;
+                    push_settings(&app, &s.config);
                 }
             }
         });
