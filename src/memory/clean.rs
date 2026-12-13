@@ -2,29 +2,25 @@
 
 use std::time::Instant;
 
-use windows_sys::Win32::Foundation::{CloseHandle, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE, WAIT_ABANDONED, WAIT_OBJECT_0};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE, WAIT_ABANDONED, WAIT_OBJECT_0,
+};
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, FindFirstVolumeW, FindNextVolumeW, FindVolumeClose,
     FlushFileBuffers, GetDriveTypeW, OPEN_EXISTING,
 };
-<<<<<<< HEAD
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32NextW, TH32CS_SNAPPROCESS,
 };
 use windows_sys::Win32::System::Threading::{
     CreateMutexW, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA, ReleaseMutex, WaitForSingleObject,
 };
-=======
-use windows_sys::Win32::System::Threading::{CreateMutexW, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA, ReleaseMutex, WaitForSingleObject};
-use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS};
->>>>>>> d23b7e22948e18a776326efba71fb2dd02ab7637
 
 use super::ntapi::{self, MemoryCombineInformationEx, SystemFileCacheInformation};
 use super::{Mask, Region, Snapshot};
 use crate::config::Config;
 use crate::i18n::t;
 use crate::sys;
-use crate::config::Config;
 
 const DRIVE_FIXED: u32 = 3;
 const STATUS_PRIVILEGE_NOT_HELD: i32 = 0xC000_0061_u32 as i32;
@@ -177,14 +173,9 @@ pub fn clean(mask: Mask, source: Source) -> Result<Report, CleanError> {
     // bir öncekinin bıraktığı sayfaları boşaltır ve kazancı tek tek ölçülür.
     let regions: Vec<Region> = mask.regions().filter(|r| r.supported()).collect();
     let mut steps = std::thread::scope(|scope| {
-<<<<<<< HEAD
         let io = scope.spawn(|| {
             regions.iter().filter(|r| r.io_bound()).map(|&region| timed(region, &config, || 0)).collect::<Vec<_>>()
         });
-=======
-        let io = scope
-            .spawn(|| regions.iter().filter(|r| r.io_bound()).map(|&region| timed(region, &config, || 0)).collect::<Vec<_>>());
->>>>>>> d23b7e22948e18a776326efba71fb2dd02ab7637
         let mut available = before.available;
         let mut steps: Vec<Step> = regions
             .iter()
@@ -285,26 +276,13 @@ fn empty_working_sets_excluding(config: &Config) -> ntapi::NtStatus {
             }
 
             // PROCESS_SET_QUOTA ve PROCESS_QUERY_LIMITED_INFORMATION ile aç
-<<<<<<< HEAD
             let handle = OpenProcess(PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED_INFORMATION, 0, entry.th32ProcessID);
-=======
-            let handle = OpenProcess(
-                PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED_INFORMATION,
-                0,
-                entry.th32ProcessID,
-            );
->>>>>>> d23b7e22948e18a776326efba71fb2dd02ab7637
-
             if handle.is_null() {
                 continue;
             }
 
             // Working set'i boşalt
-<<<<<<< HEAD
             let status = ntapi::empty_single_working_set(handle);
-=======
-            let status = ntapi::empty_single_working_set(handle as *mut std::ffi::c_void);
->>>>>>> d23b7e22948e18a776326efba71fb2dd02ab7637
             CloseHandle(handle);
 
             if ntapi::nt_success(status) {

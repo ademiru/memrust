@@ -96,18 +96,7 @@ unsafe extern "system" {
 /// `PROCESS_SET_QUOTA` erişimi gerektirir.
 pub fn empty_single_working_set(process_handle: *mut c_void) -> NtStatus {
     // SAFETY: Process handle geçerli ve erişim yetkisi verilmiş varsayılıyor.
-<<<<<<< HEAD
     unsafe { NtSetInformationProcess(process_handle, PROCESS_WORKING_SET_INFORMATION, std::ptr::null_mut(), 0) }
-=======
-    unsafe {
-        NtSetInformationProcess(
-            process_handle,
-            PROCESS_WORKING_SET_INFORMATION,
-            std::ptr::null_mut(),
-            0,
-        )
-    }
->>>>>>> d23b7e22948e18a776326efba71fb2dd02ab7637
 }
 
 pub fn query<T: Default>(class: u32) -> Result<T, NtStatus> {

@@ -307,13 +307,8 @@ fn push_settings(app: &AppWindow, config: &Config) {
         Language::En => 0,
         Language::Tr => 1,
     });
-<<<<<<< HEAD
     bridge
         .set_excluded_processes(model(config.excluded_processes.iter().map(|s| s.as_str().into()).collect::<Vec<_>>()));
-=======
-    bridge.set_excluded_processes(model(config.excluded_processes.iter().map(|s| s.as_str().into()).collect::<Vec<_>>()));
->>>>>>> d23b7e22948e18a776326efba71fb2dd02ab7637
-
     let (summary, detail) = auto_summary(config, sys::is_elevated());
     bridge.set_auto_summary(summary.into());
     bridge.set_auto_detail(detail.into());
