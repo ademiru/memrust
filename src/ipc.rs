@@ -65,7 +65,7 @@ impl Samples {
 
     fn create_named(name: &str) -> Option<Samples> {
         let name = wide(name);
-        let sa_struct = sys::restricted_sa();
+        let sa_struct = sys::samples_sa();
         let sa_ptr = sa_struct.as_ref().map(|s| &s.sa as *const _).unwrap_or(std::ptr::null());
         // SAFETY: Sayfa dosyası destekli adlandırılmış eşleme; boyut sabit.
         let mapping = unsafe {
