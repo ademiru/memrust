@@ -23,6 +23,7 @@ concurrency:
 
 jobs:
   release:
+    environment: release
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
