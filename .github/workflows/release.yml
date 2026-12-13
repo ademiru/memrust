@@ -60,6 +60,8 @@ jobs:
         shell: pwsh
         run: |
           Copy-Item target/release/memrust.exe memrust.exe
+          # Kurulum aracı aynı exe: dosya adında "setup" olunca kurulum penceresiyle açılır.
+          Copy-Item target/release/memrust.exe memrust-setup.exe
           $hash = (Get-FileHash memrust.exe -Algorithm SHA256).Hash.ToLower()
           Set-Content -Path memrust.exe.sha256 -Value "$hash  memrust.exe" -NoNewline -Encoding ascii
 
@@ -95,15 +97,19 @@ jobs:
           $notes = @"
           $changes
 
+          memrust-setup.exe installs memrust for your user, adds Start menu entries and an uninstaller.
+          memrust.exe is the same program without the installer, for portable use.
+
           | File | Size | SHA-256 |
           |---|---|---|
+          | memrust-setup.exe | $size MB | ``$hash`` |
           | memrust.exe | $size MB | ``$hash`` |
 
-          Check the download in PowerShell: ``(Get-FileHash memrust.exe).Hash``
+          Both files are the same build, so the hashes match. Check a download in PowerShell: ``(Get-FileHash memrust-setup.exe).Hash``
 
           ``memrust.exe.sig`` is an ECDSA P-256 signature. memrust checks it before installing an update.
           "@
-          gh release create $tag memrust.exe memrust.exe.sha256 memrust.exe.sig `
+          gh release create $tag memrust-setup.exe memrust.exe memrust.exe.sha256 memrust.exe.sig `
             --target "${{ github.sha }}" `
             --title "memrust build $env:MEMRUST_BUILD" `
             --notes $notes `
