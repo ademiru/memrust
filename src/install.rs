@@ -132,7 +132,7 @@ fn stop_running() {
 /// Kısayolları PowerShell'in WScript.Shell'iyle oluşturur/siler. Masaüstü yolu OneDrive
 /// yönlendirmesini de izlesin diye `GetFolderPath` kullanılır.
 fn shortcuts(target: &Path, start_menu: bool, desktop: bool) -> Result<(), String> {
-    let target = target.display().to_string().replace('\'', "''");
+    let target = ps_quote(&target.display().to_string());
     let mut script = String::from(
         "$ErrorActionPreference='Stop';$w=New-Object -ComObject WScript.Shell;\
          $sm=Join-Path ([Environment]::GetFolderPath('Programs')) 'memrust.lnk';\
@@ -153,6 +153,18 @@ fn shortcuts(target: &Path, start_menu: bool, desktop: bool) -> Result<(), Strin
         script.push_str("Remove-Item -LiteralPath $dt -ErrorAction SilentlyContinue;");
     }
     powershell(&script)
+}
+
+/// Tek tırnaklı PowerShell dizesi için kaçış: eğik tırnaklar da dizeyi kapatır.
+fn ps_quote(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        out.push(c);
+        if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}') {
+            out.push(c);
+        }
+    }
+    out
 }
 
 fn remove_shortcuts() {
@@ -294,6 +306,12 @@ impl Drop for RegKey {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn powershell_quotes_are_doubled() {
+        assert_eq!(ps_quote("a'b"), "a''b");
+        assert_eq!(ps_quote("O\u{2019}Brien"), "O\u{2019}\u{2019}Brien");
+    }
 
     #[test]
     fn base64_matches_rfc4648_vectors() {

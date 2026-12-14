@@ -36,6 +36,8 @@ struct State {
     config_stamp: Option<SystemTime>,
     rows_built: Option<Instant>,
     save_timer: Timer,
+    /// Süren elle temizlik; pencere kapanırken bitmesi beklenir.
+    cleaner: Option<std::thread::JoinHandle<()>>,
 }
 
 type Shared = Rc<RefCell<State>>;
@@ -52,6 +54,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
         config_stamp: None,
         rows_built: None,
         save_timer: Timer::default(),
+        cleaner: None,
     }));
 
     {
@@ -91,6 +94,11 @@ pub fn run() -> Result<(), slint::PlatformError> {
     style_title_bar(app.window());
     slint::run_event_loop()?;
     let _ = app.hide();
+    // Süreç çıkınca temizlik yarıda kalır ve geçmişe yazılmaz: bitmesini bekle.
+    let cleaner = state.borrow_mut().cleaner.take();
+    if let Some(cleaner) = cleaner {
+        let _ = cleaner.join();
+    }
     // Save timer running → save settings on exit to prevent loss
     if state.borrow().save_timer.running() {
         state.borrow_mut().save_timer.stop();
@@ -466,7 +474,7 @@ fn wire(app: &AppWindow, state: &Shared) {
             bridge.set_busy(true);
             let mask = state.borrow().config.manual_mask();
             let weak = weak.clone();
-            std::thread::spawn(move || {
+            let cleaner = std::thread::spawn(move || {
                 let outcome = match memory::clean(mask, Source::Manual) {
                     Ok(report) => {
                         let entry = Entry::from(&report);
@@ -494,6 +502,7 @@ fn wire(app: &AppWindow, state: &Shared) {
                     bridge.set_result_tone(tone);
                 });
             });
+            state.borrow_mut().cleaner = Some(cleaner);
         }
     });
 
@@ -633,6 +642,10 @@ fn wire(app: &AppWindow, state: &Shared) {
         let state = state.clone();
         move |name| {
             let Some(app) = weak.upgrade() else { return };
+            let name = name.trim();
+            if name.is_empty() {
+                return;
+            }
             let name_lower = name.to_lowercase();
             update(&app, &state, |c| {
                 if !c.excluded_processes.iter().any(|p| p.to_lowercase() == name_lower) {
