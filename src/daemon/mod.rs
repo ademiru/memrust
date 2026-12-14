@@ -26,7 +26,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use crate::autoclean::{self, Trigger};
 use crate::config::{ClickAction, Config, Profile};
 use crate::format;
-use crate::history::{self, Entry};
+use crate::history::{self, Entry, FollowUp};
 use crate::i18n::t;
 use crate::install;
 use crate::ipc;
@@ -55,6 +55,7 @@ const CMD_CLEAN_DEEP: u32 = 3;
 const CMD_AUTO: u32 = 4;
 const CMD_ELEVATE: u32 = 5;
 const CMD_EXIT: u32 = 6;
+const CMD_PAUSE: u32 = 7;
 
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 
@@ -72,6 +73,8 @@ struct Daemon {
     next_update_check: u64,
     /// Kısayol kaydı başarısız; aynı uyarı her ayar kaydında yinelenmesin.
     hotkey_failed: bool,
+    /// Son temizlikten bir dakika sonra yük ölçülüp geçmişe eklenecek.
+    follow_up: Option<FollowUp>,
 }
 
 struct Done {
@@ -173,8 +176,13 @@ pub fn run(start: Start) -> bool {
         updating: false,
         next_update_check: sys::uptime_secs() + UPDATE_FIRST_SECS,
         hotkey_failed: false,
+        follow_up: None,
     };
     let hotkey_ok = daemon.register_hotkey();
+    // Pencere eşlemeyi açık tutmuşsa önceki örneğin duraklatması kalmış olabilir.
+    if let Some(samples) = &daemon.samples {
+        samples.set_paused_until(0);
+    }
     daemon.tray.add();
     if start.updated {
         let body = format!("{} {}", t("Now running build", "Çalışan yapı:"), update::current_build());
@@ -273,6 +281,15 @@ impl Daemon {
         if let Some(samples) = &self.samples {
             samples.push(load);
         }
+        if !self.cleaning
+            && let Some(follow_up) = self.follow_up
+        {
+            let now_ms = sys::uptime_ms();
+            if now_ms >= follow_up.due_ms {
+                self.follow_up = None;
+                let _ = history::record_follow_up(follow_up, now_ms, load);
+            }
+        }
 
         if self.elevated
             && !self.cleaning
@@ -332,6 +349,15 @@ impl Daemon {
             tip.push_str(&format!("\n{} {}", t("Cache", "Önbellek"), format::bytes(lists.standby)));
         }
         tip.push_str(&format!(" · {} {}", t("Virtual", "Sanal"), format::percent(s.commit_load())));
+        if self.config.auto.enabled
+            && let Some(left) = self.auto.pause_left(sys::uptime_secs())
+        {
+            tip.push_str(&format!(
+                "\n{} · {}",
+                t("Auto clean paused", "Otomatik temizlik duraklatıldı"),
+                minutes_left(left)
+            ));
+        }
         if self.cleaning {
             tip.push_str(t("\nCleaning…", "\nTemizleniyor…"));
         }
@@ -357,7 +383,9 @@ impl Daemon {
         match done.result {
             Ok(report) => {
                 let entry = Entry::from(&report);
-                let _ = history::append(&entry);
+                if history::append(&entry).is_ok() {
+                    self.follow_up = Some(FollowUp::after(&entry, sys::uptime_ms()));
+                }
                 let now = sys::uptime_secs();
                 self.auto.record_clean(now);
                 let released_percent = report.released() as f32 * 100.0 / report.before.total.max(1) as f32;
@@ -408,6 +436,9 @@ impl Daemon {
 
     fn reload(&mut self) {
         self.config = Config::load_applying_language();
+        if !self.config.auto.enabled && self.auto.pause_left(sys::uptime_secs()).is_some() {
+            self.set_paused(false);
+        }
         let hotkey_ok = self.register_hotkey();
         self.report_hotkey(hotkey_ok);
         self.tray.invalidate();
@@ -440,6 +471,24 @@ impl Daemon {
     fn toggle_auto(&mut self) {
         self.config.auto.enabled = !self.config.auto.enabled;
         let _ = self.config.save();
+        // Yeniden açılan otomatik temizlik eski duraklatmayı taşımasın.
+        self.set_paused(false);
+    }
+
+    /// Otomatik temizliği `PAUSE_SECS` boyunca durdurur ya da hemen sürdürür.
+    /// Bitiş zamanı pencere de görsün diye paylaşılan eşlemeye yazılır.
+    fn set_paused(&mut self, on: bool) {
+        let now = sys::uptime_secs();
+        // Otomatik temizlik yalnız yönetici yetkisiyle ve açıkken çalışır; başka durumda duraklatılacak bir şey yok.
+        if on && self.elevated && self.config.auto.enabled {
+            self.auto.pause(now);
+        } else {
+            self.auto.resume();
+        }
+        if let Some(samples) = &self.samples {
+            samples.set_paused_until(self.auto.pause_left(now).map_or(0, |left| sys::unix_now() + left));
+        }
+        self.tick();
     }
 
     fn shutdown(&mut self) {
@@ -454,6 +503,7 @@ struct MenuModel {
     elevated: bool,
     cleaning: bool,
     auto: bool,
+    paused_left: Option<u64>,
     profile: Profile,
     hotkey: Option<String>,
 }
@@ -463,6 +513,7 @@ fn show_menu(hwnd: HWND, x: i32, y: i32) {
         elevated: d.elevated,
         cleaning: d.cleaning,
         auto: d.config.auto.enabled,
+        paused_left: d.auto.pause_left(sys::uptime_secs()),
         profile: d.config.profile,
         hotkey: d.config.hotkey.enabled.then(|| d.config.hotkey.label()),
     }) else {
@@ -498,6 +549,16 @@ fn show_menu(hwnd: HWND, x: i32, y: i32) {
             CMD_AUTO,
             t("Automatic cleaning", "Otomatik temizlik"),
         );
+        // Otomatik temizlik yalnız yönetici yetkisiyle çalışır; kapalıyken duraklatılacak bir şey yok.
+        let pause_flags = if model.auto && model.elevated { MF_STRING } else { MF_STRING | MF_GRAYED };
+        match model.paused_left.filter(|_| model.auto) {
+            Some(left) => item(
+                pause_flags,
+                CMD_PAUSE,
+                &format!("{} · {}", t("Resume automatic cleaning", "Otomatik temizliği sürdür"), minutes_left(left)),
+            ),
+            None => item(pause_flags, CMD_PAUSE, t("Pause for 30 minutes", "30 dakika duraklat")),
+        }
         if !model.elevated {
             item(MF_STRING, CMD_ELEVATE, t("Restart as administrator", "Yönetici olarak yeniden başlat"));
         }
@@ -530,6 +591,9 @@ fn run_command(hwnd: HWND, command: u32) {
         CMD_AUTO => {
             with(Daemon::toggle_auto);
         }
+        CMD_PAUSE => {
+            with(|d| d.set_paused(d.auto.pause_left(sys::uptime_secs()).is_none()));
+        }
         CMD_ELEVATE => {
             // Yeni örnek `--replace` ile gelip bu örneğe çıkmasını söyler; reddedilirse bir şey değişmez.
             launch::relaunch_elevated("--replace", false);
@@ -540,6 +604,11 @@ fn run_command(hwnd: HWND, command: u32) {
         }
         _ => {}
     }
+}
+
+/// "24 min left": kalan süre yukarı yuvarlanır, son dakikada da 1 görünür.
+fn minutes_left(secs: u64) -> String {
+    format!("{} {}", secs.div_ceil(60), t("min left", "dk kaldı"))
 }
 
 unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -586,9 +655,17 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
         ipc::MSG_CLEANED => {
             with(|d| {
                 d.auto.record_clean(sys::uptime_secs());
+                // wparam: başka sürecin geçmişe yazdığı kaydın Unix zamanı; bir dakika sonrasını
+                // pencere kapanmış olsa da bu süreç ölçer.
+                if wparam != 0 {
+                    d.follow_up = Some(FollowUp::for_time(wparam as u64, sys::uptime_ms()));
+                }
                 d.tray.invalidate();
                 d.tick();
             });
+        }
+        ipc::MSG_PAUSE => {
+            with(|d| d.set_paused(wparam != 0));
         }
         ipc::MSG_QUIT => {
             // SAFETY: Kendi penceremiz.

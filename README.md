@@ -37,9 +37,11 @@ It cleans eight regions:
 
 **Standard** cleans everything except the modified and standby lists, which can make apps stutter for a moment. **Deep** cleans all eight.
 
-Each cleanup is logged with the memory it released and how long it took. On a 64 GB machine, a standard cleanup released 3.3 GB in 5.2 s.
+Each cleanup is logged with the memory it released and how long it took. One minute later memrust measures usage again and adds it to the entry, so you can see how long the drop lasts. On a 64 GB machine, a standard cleanup released 3.3 GB in 5.2 s.
 
-Auto clean runs at a usage threshold (90% by default) or on a fixed interval. Two threshold cleanups are always at least two minutes apart. If a cleanup frees under 2% of memory, the threshold rule waits ten minutes before trying again.
+Auto clean runs at a usage threshold (90% by default) or on a fixed interval. Two threshold cleanups are always at least two minutes apart. If a cleanup frees under 2% of memory, the threshold rule waits ten minutes before trying again. Before a game or a stream, pause it for 30 minutes from the tray menu or Settings; it resumes on its own, and manual cleanups still work.
+
+Apps can be excluded from working set cleanup. Type the exe name, or pick it from the running apps, sorted by memory use.
 
 Other features:
 

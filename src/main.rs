@@ -8,6 +8,7 @@
 //! - `--clean[=standard|full|0xMASK]`: tek seferlik temizlik (memreduct'ın `-clean[:full]` biçimi de geçerli)
 //! - `memrust-setup.exe` adıyla ya da `--install`: kurulum; `--uninstall`: kaldırma
 
+mod apps;
 mod autoclean;
 mod config;
 mod daemon;
@@ -252,8 +253,9 @@ fn clean_once(mask: Mask) -> u8 {
     match memory::clean(mask, Source::Cli) {
         Ok(report) => {
             let entry = Entry::from(&report);
-            let _ = history::append(&entry);
-            ipc::post(ipc::MSG_CLEANED);
+            // Tepsi süreci kaydın bir dakika sonrasını ölçsün: yazılan kaydın zamanı mesajla gider.
+            let written = if history::append(&entry).is_ok() { entry.unix_time as usize } else { 0 };
+            ipc::post_with(ipc::MSG_CLEANED, written);
             println!("\n{}\n{}", entry.title(), entry.detail());
             for step in &report.steps {
                 let status = step.error.as_deref().unwrap_or("ok");

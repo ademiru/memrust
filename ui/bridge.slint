@@ -23,6 +23,13 @@ export struct RegionRow {
     supported: bool,
 }
 
+// Hariç tutma seçicisindeki çalışan uygulama (aynı exe'nin süreçleri tek satırda).
+export struct AppRow {
+    name: string,
+    memory: string,
+    detail: string,
+}
+
 export global Bridge {
     // Canlı bellek
     in property <float> load;
@@ -51,6 +58,9 @@ export global Bridge {
     in property <int> result-tone;
     in property <string> auto-summary;
     in property <string> auto-detail;
+    // Tepsiden ya da ayarlardan 30 dakika duraklatıldı; ipucu kalan süreyi söyler.
+    in property <bool> auto-paused;
+    in property <string> pause-hint;
 
     // Geçmiş
     in property <[HistoryRow]> history;
@@ -81,6 +91,9 @@ export global Bridge {
     in property <string> hotkey-error;
     in property <string> version;
     in property <[string]> excluded-processes;
+    // Çalışan uygulama seçicisi: belleğe göre sıralı, aramaya ve listeye göre süzülmüş.
+    in-out property <bool> picker-open;
+    in property <[AppRow]> apps;
 
     callback clean();
     callback request-elevation();
@@ -93,6 +106,10 @@ export global Bridge {
     callback open-data-folder();
     callback add-excluded-process(string);
     callback remove-excluded-process(int);
+    callback refresh-apps();
+    callback filter-apps(string);
+    // true: 30 dakika duraklat, false: hemen sürdür
+    callback set-paused(bool);
 
     // Yüzde yazımı dile göre: "62%" / "%62".
     public pure function pct(value: int) -> string {

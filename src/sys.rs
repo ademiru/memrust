@@ -107,8 +107,13 @@ pub fn exe_path() -> PathBuf {
 
 /// Açılıştan beri geçen saniye (monoton; saat değişikliğinden etkilenmez).
 pub fn uptime_secs() -> u64 {
+    uptime_ms() / 1000
+}
+
+/// Açılıştan beri geçen milisaniye; süreçler arasında ortak saat.
+pub fn uptime_ms() -> u64 {
     // SAFETY: Yan etkisiz sayaç okuması.
-    unsafe { GetTickCount64() / 1000 }
+    unsafe { GetTickCount64() }
 }
 
 /// Unix zamanı (saniye).

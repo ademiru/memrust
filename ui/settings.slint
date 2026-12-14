@@ -1,7 +1,7 @@
-import { ScrollView, LineEdit } from "std-widgets.slint";
+import { ScrollView, LineEdit, ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Bridge } from "bridge.slint";
-import { Island, SectionTitle, SettingRow, Switch, Slider, Stepper, HotkeyRecorder, LinkButton, Segmented } from "widgets.slint";
+import { Bridge, AppRow } from "bridge.slint";
+import { Island, SectionTitle, SettingRow, Switch, Slider, Stepper, HotkeyRecorder, LinkButton, Segmented, Button } from "widgets.slint";
 
 component LevelRow inherits SettingRow {
     in property <int> level;
@@ -32,6 +32,102 @@ component LevelRow inherits SettingRow {
             horizontal-alignment: right;
             vertical-alignment: center;
         }
+    }
+}
+
+// Seçicideki bir uygulama: ad ve süreç sayısı solda, bellek sağda; üstüne gelince eylem görünür.
+component AppItem inherits Rectangle {
+    in property <AppRow> app;
+    callback picked();
+
+    height: 44px;
+    border-radius: 8px;
+    background: touch.pressed ? Theme.pressed : touch.has-hover ? Theme.raised : transparent;
+    animate background { duration: 90ms; }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.picked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 12px;
+
+        VerticalLayout {
+            alignment: center;
+            spacing: 1px;
+            horizontal-stretch: 1;
+
+            Text {
+                text: root.app.name;
+                color: Theme.text;
+                font-size: 13px;
+                overflow: elide;
+            }
+
+            Text {
+                text: root.app.detail;
+                color: Theme.faint;
+                font-size: 11.5px;
+                overflow: elide;
+            }
+        }
+
+        Text {
+            text: touch.has-hover ? @tr("Exclude") : root.app.memory;
+            color: touch.has-hover ? Theme.text : Theme.muted;
+            font-size: 12px;
+            font-weight: 600;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// Çalışan uygulamalardan seçim: belleğe göre sıralı, aramayla süzülür.
+component AppPicker inherits VerticalLayout {
+    spacing: 8px;
+
+    LineEdit {
+        placeholder-text: @tr("Search running apps");
+        edited(text) => { Bridge.filter-apps(text); }
+    }
+
+    Rectangle {
+        height: 232px;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: Theme.line;
+        background: Theme.bg;
+
+        if Bridge.apps.length == 0: Text {
+            width: parent.width;
+            height: parent.height;
+            text: @tr("No matching apps");
+            color: Theme.faint;
+            font-size: 12px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+
+        if Bridge.apps.length > 0: ListView {
+            width: parent.width;
+            height: parent.height;
+
+            for running in Bridge.apps: AppItem {
+                app: running;
+                picked => { Bridge.add-excluded-process(running.name); }
+            }
+        }
+    }
+
+    Text {
+        text: @tr("Sorted by memory use. Click an app to exclude it.");
+        color: Theme.faint;
+        font-size: 11.5px;
+        wrap: word-wrap;
     }
 }
 
@@ -75,6 +171,18 @@ export component SettingsPage inherits ScrollView {
                 Switch {
                     checked: Bridge.auto-enabled;
                     toggled(on) => { Bridge.set-flag("auto", on); }
+                }
+            }
+
+            SettingRow {
+                title: Bridge.auto-paused ? @tr("Paused") : @tr("Pause for 30 minutes");
+                hint: Bridge.pause-hint;
+                enabled: Bridge.elevated && Bridge.auto-enabled;
+
+                Button {
+                    text: Bridge.auto-paused ? @tr("Resume") : @tr("Pause");
+                    enabled: Bridge.elevated && Bridge.auto-enabled;
+                    clicked => { Bridge.set-paused(!Bridge.auto-paused); }
                 }
             }
 
@@ -162,7 +270,7 @@ export component SettingsPage inherits ScrollView {
                 hint: @tr("Processes here will be skipped during working set cleanup");
 
                 HorizontalLayout {
-                    spacing: 10px;
+                    spacing: 8px;
 
                     LineEdit {
                         width: 120px;
@@ -175,12 +283,21 @@ export component SettingsPage inherits ScrollView {
                         }
                     }
 
-                    Switch {
-                        checked: false; // unused, just for alignment
-                        enabled: false;
+                    Button {
+                        // Sabit genişlik: "Seç" ↔ "Bitti" değişince yanındaki alan kaymasın.
+                        width: 84px;
+                        text: Bridge.picker-open ? @tr("Done") : @tr("Choose");
+                        clicked => {
+                            Bridge.picker-open = !Bridge.picker-open;
+                            if (Bridge.picker-open) {
+                                Bridge.refresh-apps();
+                            }
+                        }
                     }
                 }
             }
+
+            if Bridge.picker-open: AppPicker { }
 
             for process[index] in Bridge.excluded-processes: SettingRow {
                 title: process;

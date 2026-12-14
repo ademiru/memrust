@@ -244,7 +244,7 @@ fn list_command(command: u32) -> ntapi::NtStatus {
 }
 
 /// Çalışan süreçlerin (PID, exe adı) listesi; alınamazsa `None`.
-fn running_processes() -> Option<Vec<(u32, String)>> {
+pub fn running_processes() -> Option<Vec<(u32, String)>> {
     // SAFETY: Yalnız süreç listesinin anlık görüntüsü alınıyor.
     let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
     if snapshot == INVALID_HANDLE_VALUE {

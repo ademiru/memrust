@@ -22,6 +22,8 @@ pub const MSG_RELOAD: u32 = WM_APP + 2;
 pub const MSG_CLEANED: u32 = WM_APP + 3;
 /// Yerine yeni (yükseltilmiş) bir örnek geçiyor; çık.
 pub const MSG_QUIT: u32 = WM_APP + 4;
+/// Otomatik temizliği duraklat (wparam 1) ya da sürdür (wparam 0).
+pub const MSG_PAUSE: u32 = WM_APP + 5;
 
 pub fn daemon_window() -> Option<HWND> {
     let class = wide(DAEMON_CLASS);
@@ -32,9 +34,14 @@ pub fn daemon_window() -> Option<HWND> {
 
 /// Tepsi süreci varsa mesaj gönderir; yoksa sessizce `false`.
 pub fn post(msg: u32) -> bool {
+    post_with(msg, 0)
+}
+
+/// `post` gibi, mesajla bir sayı taşır.
+pub fn post_with(msg: u32, wparam: usize) -> bool {
     daemon_window().is_some_and(|hwnd| {
         // SAFETY: Geçerli pencere tutamacına yan etkisiz bildirim.
-        unsafe { PostMessageW(hwnd, msg, 0, 0) != 0 }
+        unsafe { PostMessageW(hwnd, msg, wparam, 0) != 0 }
     })
 }
 
@@ -43,15 +50,18 @@ pub const SAMPLES: usize = 120;
 const SAMPLES_NAME: &str = "Local\\memrust.Samples";
 
 /// Tepsi sürecinin tuttuğu son iki dakikalık kullanım halkası: pencere açılınca grafik
-/// boş başlamaz. Sayfa dosyası destekli 484 baytlık paylaşım; disk yazımı yok.
-/// Düzen: [0] yazılan toplam örnek sayısı, [1..] f32 bitleri olarak halka.
+/// boş başlamaz. Otomatik temizlik duraklatıldıysa bitiş zamanını da taşır.
+/// Sayfa dosyası destekli 488 baytlık paylaşım; disk yazımı yok.
+/// Düzen: [0] yazılan toplam örnek sayısı, [1..=SAMPLES] f32 bitleri olarak halka,
+/// [SAMPLES + 1] duraklatmanın bittiği Unix saniyesi (0: duraklatılmadı).
 pub struct Samples {
     mapping: HANDLE,
     view: MEMORY_MAPPED_VIEW_ADDRESS,
 }
 
 impl Samples {
-    const WORDS: usize = SAMPLES + 1;
+    const WORDS: usize = SAMPLES + 2;
+    const PAUSED_UNTIL: usize = SAMPLES + 1;
 
     /// Tepsi süreci: oluşturur (yazma).
     pub fn create() -> Option<Samples> {
@@ -114,6 +124,15 @@ impl Samples {
         let n = count.min(SAMPLES);
         (count - n..count).map(|i| f32::from_bits(words[1 + i % SAMPLES].load(Ordering::Relaxed))).collect()
     }
+
+    pub fn set_paused_until(&self, unix_time: u64) {
+        self.words()[Self::PAUSED_UNTIL].store(u32::try_from(unix_time).unwrap_or(u32::MAX), Ordering::Relaxed);
+    }
+
+    /// Otomatik temizliğin duraklatıldığı son Unix saniyesi; 0 duraklatılmadı.
+    pub fn paused_until(&self) -> u64 {
+        u64::from(self.words()[Self::PAUSED_UNTIL].load(Ordering::Relaxed))
+    }
 }
 
 impl Drop for Samples {
@@ -143,6 +162,9 @@ mod tests {
         assert_eq!(values.first(), Some(&5.0));
         assert_eq!(values.last(), Some(&(SAMPLES as f32 + 4.0)));
         let reader = Samples::open_named(&name).expect("aynı ad açılabilmeli");
+        assert_eq!(reader.read(), values);
+        ring.set_paused_until(1_700_000_000);
+        assert_eq!(reader.paused_until(), 1_700_000_000, "duraklatma sözcüğü halkayla çakışmaz");
         assert_eq!(reader.read(), values);
     }
 }

@@ -8,6 +8,8 @@ pub const COOLDOWN_SECS: u64 = 120;
 pub const BACKOFF_SECS: u64 = 600;
 /// Toplam belleğin bu yüzdesinden azını geri kazanan temizlik sonuçsuz sayılır.
 pub const FUTILE_PERCENT: f32 = 2.0;
+/// Tepsiden "duraklat" seçilince otomatik temizlik bu kadar susar (oyun, yayın).
+pub const PAUSE_SECS: u64 = 30 * 60;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Trigger {
@@ -20,15 +22,17 @@ pub struct State {
     started: u64,
     last_clean: Option<u64>,
     backoff_until: u64,
+    /// Bu ana kadar iki kural da çalışmaz; 0 duraklatılmamış demek.
+    paused_until: u64,
 }
 
 impl State {
     pub fn new(now: u64) -> State {
-        State { started: now, last_clean: None, backoff_until: 0 }
+        State { started: now, last_clean: None, backoff_until: 0, paused_until: 0 }
     }
 
     pub fn decide(&self, cfg: &Auto, now: u64, load: f32) -> Option<Trigger> {
-        if !cfg.enabled {
+        if !cfg.enabled || self.pause_left(now).is_some() {
             return None;
         }
         let since_clean = now.saturating_sub(self.last_clean.unwrap_or(self.started));
@@ -56,6 +60,20 @@ impl State {
         if released_percent < FUTILE_PERCENT {
             self.backoff_until = now + BACKOFF_SECS;
         }
+    }
+
+    /// Otomatik temizliği `PAUSE_SECS` boyunca durdurur; elle temizlik etkilenmez.
+    pub fn pause(&mut self, now: u64) {
+        self.paused_until = now + PAUSE_SECS;
+    }
+
+    pub fn resume(&mut self) {
+        self.paused_until = 0;
+    }
+
+    /// Duraklatmanın kalan saniyesi; duraklatılmamışsa ya da süre dolduysa `None`.
+    pub fn pause_left(&self, now: u64) -> Option<u64> {
+        (now < self.paused_until).then(|| self.paused_until - now)
     }
 }
 
@@ -113,5 +131,26 @@ mod tests {
         assert_eq!(State::new(0).decide(&c, u64::MAX / 2, 100.0), None);
         let off = Auto { enabled: false, ..cfg() };
         assert_eq!(State::new(0).decide(&off, 10, 100.0), None, "ana anahtar kuralları ezer");
+    }
+
+    #[test]
+    fn pause_blocks_both_rules_until_thirty_minutes_have_elapsed() {
+        let auto = Auto { interval_enabled: true, interval_minutes: 1, ..cfg() };
+        let mut state = State::new(0);
+        state.pause(100);
+        assert_eq!(state.decide(&auto, 1899, 95.0), None);
+        assert_eq!(state.decide(&auto, 1899, 10.0), None);
+        assert_eq!(state.decide(&auto, 1900, 95.0), Some(Trigger::Threshold));
+        assert_eq!(state.decide(&auto, 1900, 10.0), Some(Trigger::Interval));
+    }
+
+    #[test]
+    fn resume_unpauses_without_forgetting_the_last_cleanup() {
+        let mut state = State::new(0);
+        state.pause(100);
+        state.record_clean(200);
+        state.resume();
+        assert_eq!(state.decide(&cfg(), 319, 95.0), None);
+        assert_eq!(state.decide(&cfg(), 320, 95.0), Some(Trigger::Threshold));
     }
 }

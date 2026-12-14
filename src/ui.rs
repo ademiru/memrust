@@ -12,6 +12,7 @@ use windows_sys::Win32::Graphics::Dwm::{
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey};
 
+use crate::apps;
 use crate::config::{self, ClickAction, Config, Hotkey, Profile};
 use crate::format;
 use crate::history::{self, Entry};
@@ -38,6 +39,11 @@ struct State {
     save_timer: Timer,
     /// Süren elle temizlik; pencere kapanırken bitmesi beklenir.
     cleaner: Option<std::thread::JoinHandle<()>>,
+    /// Tepsi sürecinin paylaşılan eşlemesi: grafik geçmişi ve duraklatmanın bitişi.
+    shared: Option<ipc::Samples>,
+    /// Uygulama seçicisi açılınca okunan çalışan uygulamalar ve arama metni.
+    apps: Vec<apps::App>,
+    app_filter: String,
 }
 
 type Shared = Rc<RefCell<State>>;
@@ -45,16 +51,20 @@ type Shared = Rc<RefCell<State>>;
 pub fn run() -> Result<(), slint::PlatformError> {
     memory::prepare();
     let app = AppWindow::new()?;
+    let shared = ipc::Samples::open();
     let state: Shared = Rc::new(RefCell::new(State {
         config: Config::load_applying_language(),
         // Tepsi süreci son iki dakikayı tutuyor: grafik dolu başlasın.
-        samples: ipc::Samples::open().map(|s| s.read().into()).unwrap_or_else(|| VecDeque::with_capacity(SAMPLES)),
+        samples: shared.as_ref().map(|s| s.read().into()).unwrap_or_else(|| VecDeque::with_capacity(SAMPLES)),
         entries: Vec::new(),
         history_stamp: None,
         config_stamp: None,
         rows_built: None,
         save_timer: Timer::default(),
         cleaner: None,
+        shared,
+        apps: Vec::new(),
+        app_filter: String::new(),
     }));
 
     {
@@ -85,8 +95,14 @@ pub fn run() -> Result<(), slint::PlatformError> {
                 if loaded != s.config {
                     s.config = loaded;
                     push_settings(&app, &s.config);
+                    push_apps(&app, &s);
                 }
             }
+            // Tepsi süreci pencereden sonra başladıysa eşlemesi şimdi açılabilir.
+            if s.shared.is_none() {
+                s.shared = ipc::Samples::open();
+            }
+            refresh_auto(&app, &s);
         });
     }
 
@@ -351,6 +367,8 @@ fn apply_language(app: &AppWindow, state: &Shared) {
     });
     let mut s = state.borrow_mut();
     push_settings(app, &s.config);
+    push_apps(app, &s);
+    refresh_auto(app, &s);
     s.rows_built = None;
     refresh_history(app, &mut s);
     refresh_live(app, &mut s);
@@ -408,16 +426,50 @@ fn push_settings(app: &AppWindow, config: &Config) {
     });
     bridge
         .set_excluded_processes(model(config.excluded_processes.iter().map(|s| s.as_str().into()).collect::<Vec<_>>()));
-    let (summary, detail) = auto_summary(config, sys::is_elevated());
-    bridge.set_auto_summary(summary.into());
-    bridge.set_auto_detail(detail.into());
 }
 
-fn auto_summary(config: &Config, elevated: bool) -> (String, String) {
+/// Otomatik temizlik özeti ve duraklatma durumu. Duraklatma tepsi sürecinde yaşar; bitişini
+/// paylaşılan eşlemeden okuyup her saniye yeniler.
+fn refresh_auto(app: &AppWindow, state: &State) {
+    let bridge = app.global::<Bridge>();
+    let paused_left = state
+        .shared
+        .as_ref()
+        .map(|shared| shared.paused_until().saturating_sub(sys::unix_now()))
+        .filter(|&left| left > 0 && state.config.auto.enabled);
+    let (summary, detail) = auto_summary(&state.config, sys::is_elevated(), paused_left);
+    bridge.set_auto_summary(summary.into());
+    bridge.set_auto_detail(detail.into());
+    bridge.set_auto_paused(paused_left.is_some());
+    bridge.set_pause_hint(
+        match paused_left {
+            Some(left) => resumes_in(left),
+            None => {
+                t("For games and streams; manual cleaning still works", "Oyun ve yayın için; elle temizlik çalışır")
+                    .to_owned()
+            }
+        }
+        .into(),
+    );
+}
+
+/// "Resumes in 24 min"; kalan süre yukarı yuvarlanır.
+fn resumes_in(secs: u64) -> String {
+    let minutes = secs.div_ceil(60);
+    if i18n::turkish() { format!("{minutes} dk sonra yeniden başlar") } else { format!("Resumes in {minutes} min") }
+}
+
+fn auto_summary(config: &Config, elevated: bool, paused_left: Option<u64>) -> (String, String) {
     let auto = &config.auto;
     let interval = format!("{} {} {}", t("every", "her"), auto.interval_minutes, t("min", "dk"));
     let threshold = format!("{} {}", t("Threshold", "Eşik"), format::percent(f32::from(auto.threshold)));
     let text = |en: &'static str, tr: &'static str| t(en, tr).to_owned();
+    if elevated
+        && auto.enabled
+        && let Some(left) = paused_left
+    {
+        return (text("Paused", "Duraklatıldı"), resumes_in(left));
+    }
     match (elevated, auto.enabled, auto.threshold_enabled, auto.interval_enabled) {
         (false, ..) => (
             text("Needs admin", "Yetki gerekli"),
@@ -431,6 +483,27 @@ fn auto_summary(config: &Config, elevated: bool) -> (String, String) {
             (text("No rules", "Kural yok"), text("Pick a threshold or interval", "Eşik ya da aralık seçin"))
         }
     }
+}
+
+/// Seçicideki satırlar: arama metnine uyan ve henüz hariç tutulmamış uygulamalar.
+fn push_apps(app: &AppWindow, state: &State) {
+    let filter = state.app_filter.trim().to_lowercase();
+    let rows: Vec<AppRow> = state
+        .apps
+        .iter()
+        .filter(|a| !state.config.is_process_excluded(&a.name) && a.name.to_lowercase().contains(&filter))
+        .map(|a| AppRow {
+            name: a.name.as_str().into(),
+            memory: if a.working_set > 0 { format::bytes(a.working_set) } else { "–".to_owned() }.into(),
+            detail: match (a.processes, i18n::turkish()) {
+                (n, true) => format!("{n} süreç"),
+                (1, false) => "1 process".to_owned(),
+                (n, false) => format!("{n} processes"),
+            }
+            .into(),
+        })
+        .collect();
+    app.global::<Bridge>().set_apps(model(rows));
 }
 
 fn capitalize(text: &str) -> String {
@@ -451,6 +524,7 @@ fn update(app: &AppWindow, state: &Shared, change: impl FnOnce(&mut Config)) {
     change(&mut s.config);
     s.config = s.config.clone().normalized();
     push_settings(app, &s.config);
+    refresh_auto(app, &s);
     let state_for_save = state.clone();
     s.save_timer.start(TimerMode::SingleShot, SAVE_DELAY, move || {
         if state_for_save.borrow().config.save().is_ok() {
@@ -478,8 +552,9 @@ fn wire(app: &AppWindow, state: &Shared) {
                 let outcome = match memory::clean(mask, Source::Manual) {
                     Ok(report) => {
                         let entry = Entry::from(&report);
-                        let _ = history::append(&entry);
-                        ipc::post(ipc::MSG_CLEANED);
+                        // Tepsi süreci kaydın bir dakika sonrasını ölçer; pencere kapansa da.
+                        let written = if history::append(&entry).is_ok() { entry.unix_time as usize } else { 0 };
+                        ipc::post_with(ipc::MSG_CLEANED, written);
                         let mut detail = entry.detail();
                         let failed = report.failures().count();
                         if failed > 0 {
@@ -652,6 +727,7 @@ fn wire(app: &AppWindow, state: &Shared) {
                     c.excluded_processes.push(name.to_string());
                 }
             });
+            push_apps(&app, &state.borrow());
         }
     });
 
@@ -663,6 +739,48 @@ fn wire(app: &AppWindow, state: &Shared) {
             update(&app, &state, |c| {
                 if (index as usize) < c.excluded_processes.len() {
                     c.excluded_processes.remove(index as usize);
+                }
+            });
+            push_apps(&app, &state.borrow());
+        }
+    });
+
+    bridge.on_refresh_apps({
+        let weak = app.as_weak();
+        let state = state.clone();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut s = state.borrow_mut();
+            s.apps = apps::running();
+            s.app_filter.clear();
+            push_apps(&app, &s);
+        }
+    });
+
+    bridge.on_filter_apps({
+        let weak = app.as_weak();
+        let state = state.clone();
+        move |text| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut s = state.borrow_mut();
+            text.as_str().clone_into(&mut s.app_filter);
+            push_apps(&app, &s);
+        }
+    });
+
+    bridge.on_set_paused({
+        let weak = app.as_weak();
+        let state = state.clone();
+        move |on| {
+            if !ipc::post_with(ipc::MSG_PAUSE, usize::from(on)) {
+                return;
+            }
+            // Tepsi süreci mesajı birazdan işler; düğme bir saniyelik zamanlayıcıyı beklemesin.
+            let weak = weak.clone();
+            let state = state.clone();
+            Timer::single_shot(Duration::from_millis(120), move || {
+                if let Some(app) = weak.upgrade() {
+                    refresh_auto(&app, &state.borrow());
                 }
             });
         }
@@ -793,12 +911,15 @@ mod tests {
     #[test]
     fn auto_summary_describes_each_rule_combination() {
         let mut config = Config::default();
-        assert_eq!(auto_summary(&config, true), ("Threshold 90%".into(), "Interval off".into()));
+        assert_eq!(auto_summary(&config, true, None), ("Threshold 90%".into(), "Interval off".into()));
+        assert_eq!(auto_summary(&config, true, Some(61)), ("Paused".into(), "Resumes in 2 min".into()));
+        assert_eq!(auto_summary(&config, false, Some(61)).0, "Needs admin");
         config.auto.threshold_enabled = false;
         config.auto.interval_enabled = true;
-        assert_eq!(auto_summary(&config, true).0, "Every 30 min");
+        assert_eq!(auto_summary(&config, true, None).0, "Every 30 min");
         config.auto.enabled = false;
-        assert_eq!(auto_summary(&config, true).0, "Off");
-        assert_eq!(auto_summary(&config, false).0, "Needs admin");
+        assert_eq!(auto_summary(&config, true, None).0, "Off");
+        assert_eq!(auto_summary(&config, true, Some(61)).0, "Off", "kapalıyken duraklatma gösterilmez");
+        assert_eq!(auto_summary(&config, false, None).0, "Needs admin");
     }
 }
