@@ -70,6 +70,8 @@ struct Daemon {
     samples: Option<ipc::Samples>,
     updating: bool,
     next_update_check: u64,
+    /// Kısayol kaydı başarısız; aynı uyarı her ayar kaydında yinelenmesin.
+    hotkey_failed: bool,
 }
 
 struct Done {
@@ -170,13 +172,16 @@ pub fn run(start: Start) -> bool {
         samples: ipc::Samples::create(),
         updating: false,
         next_update_check: sys::uptime_secs() + UPDATE_FIRST_SECS,
+        hotkey_failed: false,
     };
-    daemon.register_hotkey();
+    let hotkey_ok = daemon.register_hotkey();
     daemon.tray.add();
     if start.updated {
         let body = format!("{} {}", t("Now running build", "Çalışan yapı:"), update::current_build());
         daemon.tray.notify(t("memrust updated", "memrust güncellendi"), &body);
     }
+    // Bildirim ancak simge eklendikten sonra gösterilebilir.
+    daemon.report_hotkey(hotkey_ok);
     daemon.tick();
     if start.show_window {
         daemon.show_window();
@@ -403,20 +408,33 @@ impl Daemon {
 
     fn reload(&mut self) {
         self.config = Config::load_applying_language();
-        self.register_hotkey();
+        let hotkey_ok = self.register_hotkey();
+        self.report_hotkey(hotkey_ok);
         self.tray.invalidate();
         self.tick();
     }
 
-    fn register_hotkey(&mut self) {
+    /// Kısayol kapalıysa ya da kaydedildiyse `true`.
+    fn register_hotkey(&mut self) -> bool {
         let hotkey = self.config.hotkey;
         // SAFETY: Bu pencereye ait kısayol kimliği.
         unsafe {
             UnregisterHotKey(self.hwnd, HOTKEY_ID);
-            if hotkey.enabled {
-                RegisterHotKey(self.hwnd, HOTKEY_ID, hotkey.modifiers | MOD_NOREPEAT, hotkey.key);
-            }
+            !hotkey.enabled || RegisterHotKey(self.hwnd, HOTKEY_ID, hotkey.modifiers | MOD_NOREPEAT, hotkey.key) != 0
         }
+    }
+
+    fn report_hotkey(&mut self, ok: bool) {
+        if !ok && !self.hotkey_failed {
+            self.tray.notify(
+                t("Hotkey unavailable", "Kısayol kullanılamıyor"),
+                t(
+                    "Another app is using it. Pick another in settings.",
+                    "Başka bir uygulama kullanıyor. Ayarlardan değiştirin.",
+                ),
+            );
+        }
+        self.hotkey_failed = !ok;
     }
 
     fn toggle_auto(&mut self) {
