@@ -208,10 +208,25 @@ pub fn uninstall() -> bool {
     unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, wide(UNINSTALL_KEY).as_ptr()) };
     let data = config::data_dir();
     if !same_file(&data, &install_dir()) {
-        let _ = std::fs::remove_dir_all(&data);
+        remove_data(&data, &config::appdata_dir());
     }
     delete_install_dir_after_exit();
     true
+}
+
+/// memrust'ın ayar klasörüne yazdığı dosyalar.
+const DATA_FILES: [&str; 5] = ["config.toml", "config.toml.bak", "config.toml.tmp", "history.tsv", "history.tsv.tmp"];
+
+/// Verileri siler. Klasörün tamamı yalnız memrust'a aitse (`owned`) kaldırılır; taşınabilir
+/// kipte klasör kullanıcınındır (Masaüstü, İndirilenler...) ve yalnız kendi dosyalarımız silinir.
+fn remove_data(data: &Path, owned: &Path) {
+    if same_file(data, owned) {
+        let _ = std::fs::remove_dir_all(data);
+        return;
+    }
+    for name in DATA_FILES {
+        let _ = std::fs::remove_file(data.join(name));
+    }
 }
 
 /// Çalışan exe kendi klasörünü silemez: kısa bir gecikmeyle silen gizli bir komut bırakır.
@@ -300,5 +315,20 @@ mod tests {
     fn paths_compare_case_insensitively() {
         assert!(same_file(Path::new(r"C:\A\memrust.exe"), Path::new(r"c:\a\MEMRUST.EXE")));
         assert!(!same_file(Path::new(r"C:\A\memrust.exe"), Path::new(r"C:\B\memrust.exe")));
+    }
+
+    #[test]
+    fn portable_uninstall_keeps_other_files() {
+        let dir = std::env::temp_dir().join(format!("memrust-uninstall-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["config.toml", "history.tsv", "important.txt"] {
+            std::fs::write(dir.join(name), "x").unwrap();
+        }
+        remove_data(&dir, &dir.join("not-this-one"));
+        assert!(dir.join("important.txt").exists());
+        assert!(!dir.join("config.toml").exists());
+        assert!(!dir.join("history.tsv").exists());
+        remove_data(&dir, &dir);
+        assert!(!dir.exists());
     }
 }

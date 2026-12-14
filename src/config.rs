@@ -233,12 +233,17 @@ pub fn hotkey_key_label(vk: u32) -> Option<String> {
     }
 }
 
+/// Yalnız memrust'a ait ayar klasörü (taşınabilir kip dışında kullanılan).
+pub fn appdata_dir() -> PathBuf {
+    std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("memrust")
+}
+
 /// Uygulama verisinin klasörü; yoksa oluşturulur.
 pub fn data_dir() -> PathBuf {
     let exe_dir = sys::exe_path().parent().map(Path::to_path_buf);
     let dir = match exe_dir {
         Some(dir) if dir.join("config.toml").is_file() => dir,
-        _ => std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("memrust"),
+        _ => appdata_dir(),
     };
     let _ = std::fs::create_dir_all(&dir);
     dir
